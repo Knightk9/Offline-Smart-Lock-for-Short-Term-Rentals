@@ -1,1 +1,21 @@
-GEMINI.MD
+```gitignore
+# Secrets & Personal Notes
+.env
+CLAUDE.local.md
+GEMINI.md
+
+
+# Protected Data & Artifacts
+data/test_protected/
+*.pt
+*.onnx
+*.engine
+
+
+# Python / IDE
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+```
+archinve/
