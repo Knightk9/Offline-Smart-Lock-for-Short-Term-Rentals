@@ -12,7 +12,8 @@ MBEDTLS_DEF := -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"'
 
 # Host-portable C sources from sl_sec (append sl_offline_pin.c, sl_ble_proto.c in later steps)
 SL_SEC_SRCS := \
-	$(SL_SEC_SRC_DIR)/sl_crypto.c
+	$(SL_SEC_SRC_DIR)/sl_crypto.c \
+	$(SL_SEC_SRC_DIR)/sl_offline_pin.c
 
 MBEDTLS_SRCS := \
 	$(MBEDTLS_LIB)/aes.c \
@@ -26,7 +27,7 @@ MBEDTLS_SRCS := \
 
 UNITY_SRC := unity/unity.c
 MOCK_SRCS := mocks/sl_storage_mock.c
-TEST_SRCS := test_sanity.c test_sl_crypto.c test_sl_storage_mock.c
+TEST_SRCS := test_sanity.c test_sl_crypto.c test_sl_storage_mock.c test_sl_offline_pin.c
 
 BUILD_DIR := build
 COV_DIR := $(BUILD_DIR)/cov
@@ -108,7 +109,7 @@ coverage: | $(COV_DIR)
 		$(CC) $(STRICT_CFLAGS) -g -O0 $(INCLUDES) $$tsrc $(COV_DIR)/sec_*.o $(COV_DIR)/mock_*.o $(COV_DIR)/mbedtls_*.o $(COV_DIR)/unity.o --coverage -o $$bin || exit 1; \
 		./$$bin || exit 1; \
 	done
-	@cd $(COV_DIR) && $(GCOV) -b -c $(patsubst $(SL_SEC_SRC_DIR)/%.c,sec_%.gcno,$(SL_SEC_SRCS))
+	@$(GCOV) -b -c -o $(COV_DIR) $(patsubst $(SL_SEC_SRC_DIR)/%.c,$(COV_DIR)/sec_%.gcno,$(SL_SEC_SRCS)) && mv -f *.gcov $(COV_DIR)/
 
 clean:
 	rm -rf $(BUILD_DIR) *.gcov

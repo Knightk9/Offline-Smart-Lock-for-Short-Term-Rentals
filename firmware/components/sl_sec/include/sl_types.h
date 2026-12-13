@@ -29,40 +29,33 @@
 #define SL_MAC_TAG_SIZE         16U
 
 /** @brief Offline Time-PIN, Master PIN, and Audit Log field sizes (bytes/digits). */
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 4-5 */
 #define SL_PIN_HASH_SIZE        8U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 4 */
 #define SL_PIN_DIGITS_LEN       9U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 4-5 */
 #define SL_MASTER_PIN_LEN       6U
 #define SL_PBKDF2_SALT_SIZE     16U
 #define SL_PBKDF2_HASH_SIZE     32U
 /** @brief PBKDF2-HMAC-SHA256 iteration count for 6-digit Master PIN hashing. */
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 2-5 */
 #define SL_PBKDF2_ITERATIONS    10000U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_CHAIN_HASH_SIZE      8U
 /* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_PIN_SHORT_ID_SIZE    4U
 
 /** @brief NVS capacity limits, Audit Log framing bounds, RTC bounds, and Cycle-Walking cap. */
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 / mocks */
 #define SL_WHITELIST_MAX_ITEMS      199U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 / mocks */
 #define SL_USED_OTP_MAX_ITEMS       32U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 / mocks */
 #define SL_BLACKLIST_MAX_ITEMS      32U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_AUDIT_LOG_MAX_ITEMS      200U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_LOG_RECORD_SIZE          20U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_LOGS_PER_PAGE            6U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 4 */
 #define SL_MAX_CYCLE_WALK_STEPS     64U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Steps 4-5 */
 #define SL_RTC_MIN_VALID_UTC        1767225600U /**< 2026-01-01 00:00:00 UTC epoch floor. */
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 4 */
 #define SL_RTC_MAX_FUTURE_JUMP_SEC  31536000U   /**< 365 days max untrusted RTC jump. */
 
 /** @brief Frozen BLE v1.0 framing constants, bitmasks, and command magic values. */
@@ -103,8 +96,6 @@ typedef enum {
 /**
  * @brief Offline Time-PIN policy categories encoded in 2 bits of the 30-bit plaintext.
  */
-/* cppcheck-suppress misra-c2012-2.3 ; public API type used in Steps 3-5 */
-/* cppcheck-suppress misra-c2012-2.4 ; public API type used in Steps 3-5 */
 typedef enum {
     SL_PIN_TYPE_DURATION  = 0x00,   /**< Multi-use during [T, T + duration_hours). */
     SL_PIN_TYPE_ONETIME   = 0x01,   /**< Single-use within 24h activation window. */

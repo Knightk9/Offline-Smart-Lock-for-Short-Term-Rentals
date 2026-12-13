@@ -118,7 +118,6 @@ sl_status_t sl_crypto_random_bytes(uint8_t *out_buf, size_t len) {
 }
 
 /* Compute standard HMAC-SHA256 (32-byte output) */
-/* cppcheck-suppress misra-c2012-8.7 ; public sl_crypto API called by external modules and tests */
 sl_status_t sl_crypto_hmac_sha256(const uint8_t *key, size_t key_len,
                                   const uint8_t *msg, size_t msg_len,
                                   uint8_t out_mac[SL_KEY_SIZE_32B]) {
@@ -405,7 +404,6 @@ sl_status_t sl_crypto_etm_decrypt(const sl_keyset_t *keys,
 }
 
 /* PBKDF2-HMAC-SHA256 (10,000 iterations) for 6-digit Master PIN */
-/* cppcheck-suppress misra-c2012-8.7 ; public sl_crypto API called by external modules and tests */
 sl_status_t sl_crypto_pbkdf2_sha256(const uint8_t *password, size_t pass_len,
                                     const uint8_t salt[SL_PBKDF2_SALT_SIZE],
                                     uint32_t iterations,
@@ -429,7 +427,6 @@ sl_status_t sl_crypto_pbkdf2_sha256(const uint8_t *password, size_t pass_len,
 }
 
 /* Constant-time byte array comparison (timing attack mitigation) */
-/* cppcheck-suppress staticFunction ; public sl_crypto API */
 bool sl_crypto_ct_equal(const uint8_t *a, const uint8_t *b, size_t len) {
   bool equal = false;
 
