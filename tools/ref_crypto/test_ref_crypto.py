@@ -8,7 +8,7 @@ SPEC REF    : Step 1 DoD (Doc #6) — Positive, Negative & Frozen Vector Tests
 
 PURPOSE:
     Exhaustively tests all primitives in `smartlock_ref.py` and cross-checks
-    every one of the 12 frozen vectors in `tests/vectors/smartlock_v1_vectors.json`:
+    every one of the 12 frozen vectors in `tests/vectors/crypto_vectors_v1.json`:
       1. HKDF-SHA256 key separation and Big-Endian device_id salt sensitivity.
       2. BLE v1.0 Encrypt-then-MAC round-trip, 1-bit tamper resistance (Header,
          IV, Ciphertext, Tag), reflection attack resistance, and replay rejection.
@@ -53,18 +53,27 @@ TEST_IV = bytes.fromhex("2122232425262728292a2b2c2d2e2f30")
 
 @pytest.fixture(scope="module")
 def keyset() -> ref.KeySet:
-    """Return canonical derived KeySet for module tests."""
+    """
+    Purpose     : Provide canonical HKDF-derived KeySet fixture for unit tests.
+    Parameters  : None.
+    Returns     : KeySet derived from `TEST_SEED` and `TEST_DEVICE_ID`.
+    """
     return ref.derive_keys(TEST_SEED, TEST_DEVICE_ID)
 
 
 @pytest.fixture(scope="module")
 def frozen_vectors() -> dict:
-    """Load the frozen 12-vector JSON artifact from tests/vectors/."""
+    """
+    Purpose     : Load the frozen 12-vector JSON artifact from `tests/vectors/`.
+    Parameters  : None.
+    Returns     : dict, parsed JSON contents of `crypto_vectors_v1.json`.
+    Raises      : AssertionError if `crypto_vectors_v1.json` does not exist.
+    """
     vec_path = (
         Path(__file__).resolve().parents[2]
         / "tests"
         / "vectors"
-        / "smartlock_v1_vectors.json"
+        / "crypto_vectors_v1.json"
     )
     assert vec_path.exists(), f"Missing frozen vector JSON: {vec_path}"
     with vec_path.open("r", encoding="utf-8") as fh:
@@ -77,7 +86,12 @@ def frozen_vectors() -> dict:
 
 
 def test_hkdf_key_separation_and_salt_sensitivity(keyset: ref.KeySet) -> None:
-    """Verify key lengths, domain separation, determinism, and device_id isolation."""
+    """
+    Purpose     : Verify key lengths, domain separation, determinism, and device_id isolation.
+    Parameters  :
+        keyset [in] : KeySet fixture derived for `TEST_DEVICE_ID`.
+    Returns     : None.
+    """
     assert len(keyset.k_enc) == 16
     assert len(keyset.k_mac) == 32
     assert len(keyset.k_pin) == 32
@@ -99,7 +113,11 @@ def test_hkdf_key_separation_and_salt_sensitivity(keyset: ref.KeySet) -> None:
 
 
 def test_hkdf_rejects_invalid_inputs() -> None:
-    """Verify fail-closed validation on bad seed length or out-of-range device_id."""
+    """
+    Purpose     : Verify fail-closed validation on bad seed length or out-of-range device_id.
+    Parameters  : None.
+    Returns     : None.
+    """
     with pytest.raises(ValueError):
         ref.derive_keys(b"\x00" * 31, TEST_DEVICE_ID)
     with pytest.raises(ValueError):
@@ -114,10 +132,15 @@ def test_hkdf_rejects_invalid_inputs() -> None:
 
 
 def test_ble_etm_roundtrip_all_encrypted_opcodes(keyset: ref.KeySet) -> None:
-    """Verify EtM encrypt/decrypt round-trip for every encrypted command/response."""
+    """
+    Purpose     : Verify EtM encrypt/decrypt round-trip for every encrypted command/response.
+    Parameters  :
+        keyset [in] : KeySet fixture supplying `k_enc` and `k_mac`.
+    Returns     : None.
+    """
     cases = [
-        (ref.CMD_PROVISION_CONFIRM, 0x00, ref.pack_provision_confirm_payload(1796799600)),
-        (ref.CMD_UNLOCK, 0x00, ref.pack_cmd_unlock_payload(1, 5, 0)),
+        (ref.CMD_PROVISION_CONFIRM, 0x00, ref.pack_provision_confirm_payload()),
+        (ref.CMD_UNLOCK, 0x00, ref.pack_cmd_unlock_payload(1)),
         (ref.CMD_SYNC_TIME, 0x00, ref.pack_cmd_sync_time_payload(1796803200, 420)),
         (ref.CMD_GET_LOGS, 0x00, ref.pack_cmd_get_logs_payload(0, 6)),
         (ref.CMD_CHANGE_MASTER_PIN, 0x00, ref.pack_cmd_change_master_pin_payload("123456")),
@@ -135,13 +158,16 @@ def test_ble_etm_roundtrip_all_encrypted_opcodes(keyset: ref.KeySet) -> None:
 
 def test_ble_etm_rejects_every_single_bit_tamper(keyset: ref.KeySet) -> None:
     """
-    Security test: flipping ANY bit anywhere in Header, IV, Ciphertext, or Tag
-    MUST raise ERR_HMAC_FAILED before AES decryption is ever invoked.
+    Purpose     : Verify flipping ANY bit in Header, IV, Ciphertext, or Tag raises ERR_HMAC_FAILED
+                  before AES decryption is invoked.
+    Parameters  :
+        keyset [in] : KeySet fixture supplying `k_enc` and `k_mac`.
+    Returns     : None.
     """
     enc = ref.build_encrypted_frame(
         ref.CMD_UNLOCK,
         0x00,
-        ref.pack_cmd_unlock_payload(1, 5, 0),
+        ref.pack_cmd_unlock_payload(1),
         keyset,
         TEST_NONCE,
         TEST_IV,
@@ -156,11 +182,16 @@ def test_ble_etm_rejects_every_single_bit_tamper(keyset: ref.KeySet) -> None:
 
 
 def test_ble_etm_rejects_reflection_replay_and_bad_framing(keyset: ref.KeySet) -> None:
-    """Verify reflection flag flip, stale nonce replay, and malformed lengths fail."""
+    """
+    Purpose     : Verify reflection flag flip, stale nonce replay, and malformed lengths fail.
+    Parameters  :
+        keyset [in] : KeySet fixture supplying `k_enc` and `k_mac`.
+    Returns     : None.
+    """
     enc = ref.build_encrypted_frame(
         ref.CMD_UNLOCK,
         0x00,
-        ref.pack_cmd_unlock_payload(1, 5, 0),
+        ref.pack_cmd_unlock_payload(1),
         keyset,
         TEST_NONCE,
         TEST_IV,
@@ -188,7 +219,11 @@ def test_ble_etm_rejects_reflection_replay_and_bad_framing(keyset: ref.KeySet) -
 
 
 def test_ble_fallback_chunking_mtu185_and_mtu23() -> None:
-    """Verify zero-overhead framing at MTU=185 and exact 2-byte chunking at MTU=23."""
+    """
+    Purpose     : Verify zero-overhead framing at MTU=185 and exact 2-byte chunking at MTU=23.
+    Parameters  : None.
+    Returns     : None.
+    """
     sample_164b = bytes(i & 0xFF for i in range(164))
 
     # MTU = 185 (ATT payload 182B >= 164B): single unchunked frame
@@ -223,8 +258,12 @@ def test_ble_fallback_chunking_mtu185_and_mtu23() -> None:
 
 def _swap_feistel_6rounds(k_t: bytes, x30: int) -> int:
     """
-    Independent swap-Feistel formulation from Doc #4 Sec 2.2 Step 4:
-    L_new = R, R_new = L ^ F(i, R). Used to prove algebraic equivalence.
+    Purpose     : Independent swap-Feistel formulation from Doc #4 Sec 2.2 Step 4:
+                  L_new = R, R_new = L ^ F(i, R). Used to prove algebraic equivalence.
+    Parameters  :
+        k_t [in] : bytes (32B), per-StartHour tweak session key.
+        x30 [in] : int in [0, (1 << 30) - 1], 30-bit input integer.
+    Returns     : int in [0, (1 << 30) - 1], 30-bit encrypted block.
     """
     left = (x30 >> 15) & 0x7FFF
     right = x30 & 0x7FFF
@@ -237,7 +276,12 @@ def _swap_feistel_6rounds(k_t: bytes, x30: int) -> int:
 
 
 def test_feistel_30bit_bijection_and_swap_equivalence(keyset: ref.KeySet) -> None:
-    """Verify exact invertibility and equivalence with Doc #4 swap-Feistel."""
+    """
+    Purpose     : Verify exact invertibility and equivalence with Doc #4 swap-Feistel.
+    Parameters  :
+        keyset [in] : KeySet fixture supplying `k_pin`.
+    Returns     : None.
+    """
     k_t = ref.derive_pin_session_key(keyset.k_pin, TEST_DEVICE_ID, 499111)
     test_inputs = [
         0,
@@ -260,7 +304,12 @@ def test_feistel_30bit_bijection_and_swap_equivalence(keyset: ref.KeySet) -> Non
 
 
 def test_cycle_walking_coverage_and_bounded_loop(keyset: ref.KeySet) -> None:
-    """Verify all generated PINs fall in [0, 10^9 - 1] and Cycle-Walking is bounded."""
+    """
+    Purpose     : Verify all generated PINs fall in [0, 10^9 - 1] and Cycle-Walking is bounded.
+    Parameters  :
+        keyset [in] : KeySet fixture supplying `k_pin`.
+    Returns     : None.
+    """
     base_hour = 499111
     saw_multi_step = False
     for offset in range(64):
@@ -289,7 +338,12 @@ def test_cycle_walking_coverage_and_bounded_loop(keyset: ref.KeySet) -> None:
 
 
 def test_offline_pin_policies_and_clock_skew(keyset: ref.KeySet) -> None:
-    """Test Duration, late-activation rejection, One-time, Permanent, and minute 59 skew."""
+    """
+    Purpose     : Test Duration, late-activation rejection, One-time, Permanent, and minute 59 skew.
+    Parameters  :
+        keyset [in] : KeySet fixture supplying `k_pin`.
+    Returns     : None.
+    """
     start_hour = 499115
 
     # 1. Short Duration (2h): valid at +1h, expired at +5h (delta >= d)
@@ -336,7 +390,12 @@ def test_offline_pin_policies_and_clock_skew(keyset: ref.KeySet) -> None:
 
 
 def test_offline_pin_rejects_bit29_nonzero_and_invalid_type(keyset: ref.KeySet) -> None:
-    """Verify forged plaintext with bit29=1 or pin_type=3 is rejected during decryption."""
+    """
+    Purpose     : Verify forged plaintext with bit29=1 or pin_type=3 is rejected during decryption.
+    Parameters  :
+        keyset [in] : KeySet fixture supplying `k_pin`.
+    Returns     : None.
+    """
     start_hour = 499200
     k_t = ref.derive_pin_session_key(keyset.k_pin, TEST_DEVICE_ID, start_hour)
 
@@ -375,7 +434,11 @@ def test_offline_pin_rejects_bit29_nonzero_and_invalid_type(keyset: ref.KeySet) 
 
 
 def test_master_pin_pbkdf2() -> None:
-    """Verify deterministic PBKDF2-HMAC-SHA256 output and wrong-PIN mismatch."""
+    """
+    Purpose     : Verify deterministic PBKDF2-HMAC-SHA256 output and wrong-PIN mismatch.
+    Parameters  : None.
+    Returns     : None.
+    """
     salt = bytes.fromhex("9f8e7d6c5b4a39281706f5e4d3c2b1a0")
     h1 = ref.derive_master_pin_hash("123456", salt, 10000)
     h2 = ref.derive_master_pin_hash("123457", salt, 10000)
@@ -389,7 +452,11 @@ def test_master_pin_pbkdf2() -> None:
 
 
 def test_audit_log_hash_chain_and_wraparound_anchor() -> None:
-    """Verify hash-chain validation with non-zero wrap-around anchor and 1-bit tamper detection."""
+    """
+    Purpose     : Verify hash-chain validation with non-zero wrap-around anchor and 1-bit tamper detection.
+    Parameters  : None.
+    Returns     : None.
+    """
     anchor = bytes.fromhex("cafebabe12345678")
     records: list[bytes] = []
     prev = anchor
@@ -424,8 +491,11 @@ def test_audit_log_hash_chain_and_wraparound_anchor() -> None:
 
 def test_frozen_json_vectors_1_through_12(frozen_vectors: dict) -> None:
     """
-    Verify that `tests/vectors/smartlock_v1_vectors.json` matches the reference
-    engine byte-for-byte across all 12 frozen test vectors.
+    Purpose     : Verify that `tests/vectors/crypto_vectors_v1.json` matches the reference
+                  engine byte-for-byte across all 12 frozen test vectors.
+    Parameters  :
+        frozen_vectors [in] : dict fixture loaded from `tests/vectors/crypto_vectors_v1.json`.
+    Returns     : None.
     """
     assert frozen_vectors["spec_version"] == "1.0"
     cfg = frozen_vectors["frozen_config"]
@@ -453,14 +523,17 @@ def test_frozen_json_vectors_1_through_12(frozen_vectors: dict) -> None:
         bytes.fromhex(prov["cmd_provision_confirm"]["full_frame_hex"]), keys, prov_nonce
     )
     assert (op == ref.CMD_PROVISION_CONFIRM) and (pt.hex() == prov["cmd_provision_confirm"]["plaintext_hex"])
+    assert pt == struct.pack("<I", ref.PROVISION_CONFIRM_MAGIC)
     assert len(bytes.fromhex(prov["resp_provision_seed_hex"])) == 56
 
     sess = v2["unlock_session"]
     u_nonce = bytes.fromhex(sess["nonce_hex"])
+    assert len(bytes.fromhex(sess["resp_nonce_hex"])) == 30
     op, _, pt = ref.verify_and_decrypt_frame(
         bytes.fromhex(sess["cmd_unlock"]["full_frame_hex"]), keys, u_nonce
     )
     assert (op == ref.CMD_UNLOCK) and (pt.hex() == sess["cmd_unlock"]["plaintext_hex"])
+    assert pt == b"\x01\x00\x00\x00"
     op, fl, pt = ref.verify_and_decrypt_frame(
         bytes.fromhex(sess["resp_ok"]["full_frame_hex"]), keys, u_nonce
     )

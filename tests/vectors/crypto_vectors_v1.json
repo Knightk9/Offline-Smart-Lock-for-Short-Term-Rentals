@@ -38,10 +38,10 @@
       "cmd_provision_confirm": {
         "header_hex": "01020110",
         "iv_hex": "11223344556677889900aabbccddeeff",
-        "plaintext_hex": "70fc186b00000000",
-        "ciphertext_hex": "30e509429a48fb10409f3c56d798db83",
-        "hmac_tag_hex": "b603fe6b744019a0c27d667d10eb7428",
-        "full_frame_hex": "0102011011223344556677889900aabbccddeeff30e509429a48fb10409f3c56d798db83b603fe6b744019a0c27d667d10eb7428",
+        "plaintext_hex": "31304b4f",
+        "ciphertext_hex": "32cfd4e17fb56f5148369c9e17313839",
+        "hmac_tag_hex": "795396d9e776ff1e2520d555b3d3d314",
+        "full_frame_hex": "0102011011223344556677889900aabbccddeeff32cfd4e17fb56f5148369c9e17313839795396d9e776ff1e2520d555b3d3d314",
         "total_bytes": 52
       },
       "resp_ok": {
@@ -57,14 +57,14 @@
     "unlock_session": {
       "nonce_hex": "102030405060708090a0b0c0d0e0f001",
       "cmd_hello_hex": "01100000",
-      "resp_nonce_hex": "01900212102030405060708090a0b0c0d0e0f001005a",
+      "resp_nonce_hex": "0190021a102030405060708090a0b0c0d0e0f00100010000000000000000",
       "cmd_unlock": {
         "header_hex": "01200110",
         "iv_hex": "2122232425262728292a2b2c2d2e2f30",
-        "plaintext_hex": "01050000",
-        "ciphertext_hex": "7aed4f0696e9f930bf98c3e76f82ee7f",
-        "hmac_tag_hex": "bd6c8bbd570e98a086c4fb6b7bb3d6e9",
-        "full_frame_hex": "012001102122232425262728292a2b2c2d2e2f307aed4f0696e9f930bf98c3e76f82ee7fbd6c8bbd570e98a086c4fb6b7bb3d6e9",
+        "plaintext_hex": "01000000",
+        "ciphertext_hex": "2e9daac5b89d859468fb10c5e8179e80",
+        "hmac_tag_hex": "3d83406fe3b7ff8ce1d720ee179e2cec",
+        "full_frame_hex": "012001102122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
         "total_bytes": 52
       },
       "resp_ok": {
@@ -78,10 +78,10 @@
       }
     },
     "negative_cases": {
-      "tampered_ciphertext_1bit_hex": "012001102122232425262728292a2b2c2d2e2f307aed4f0696e8f930bf98c3e76f82ee7fbd6c8bbd570e98a086c4fb6b7bb3d6e9",
-      "tampered_tag_1bit_hex": "012001102122232425262728292a2b2c2d2e2f307aed4f0696e9f930bf98c3e76f82ee7fbd6c8bbd570e98a086c4fb6b7bb3d6e8",
-      "tampered_iv_1bit_hex": "01200110a122232425262728292a2b2c2d2e2f307aed4f0696e9f930bf98c3e76f82ee7fbd6c8bbd570e98a086c4fb6b7bb3d6e9",
-      "reflected_header_flag_hex": "012003102122232425262728292a2b2c2d2e2f307aed4f0696e9f930bf98c3e76f82ee7fbd6c8bbd570e98a086c4fb6b7bb3d6e9",
+      "tampered_ciphertext_1bit_hex": "012001102122232425262728292a2b2c2d2e2f302e9daac5b89c859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
+      "tampered_tag_1bit_hex": "012001102122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2ced",
+      "tampered_iv_1bit_hex": "01200110a122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
+      "reflected_header_flag_hex": "012003102122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
       "replay_wrong_nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
       "expected_error": "ERR_HMAC_FAILED"
     }
@@ -106,18 +106,18 @@
   "vector_04_ble_cmd_blacklist_pin": {
     "description": "BLE CMD_BLACKLIST_PIN (0x24) + CMD_CHANGE_MASTER_PIN (0x23) + CMD_UNPAIR (0x30)",
     "nonce_hex": "2233445566778899aabbccddeeff0011",
-    "target_pin_hash_8b_hex": "e4133d13302fd862",
-    "expire_hour_utc": 499169,
+    "target_pin_hash_8b_hex": "1706056097dcf8be",
+    "expire_hour_utc": 499168,
     "cmd_blacklist_pin": {
       "header_hex": "01240110",
       "iv_hex": "90817263544536271809aabbccddeeff",
-      "plaintext_hex": "e4133d13302fd862e19d0700",
-      "ciphertext_hex": "3ebd7c6071b9423938770aee16e104b0",
-      "hmac_tag_hex": "364be02255aeaf3ef14437c0e990fc75",
-      "full_frame_hex": "0124011090817263544536271809aabbccddeeff3ebd7c6071b9423938770aee16e104b0364be02255aeaf3ef14437c0e990fc75",
+      "plaintext_hex": "1706056097dcf8bee09d0700",
+      "ciphertext_hex": "56c45692600c569a569c2fd162f84607",
+      "hmac_tag_hex": "2cc97e8403857b6e0a5ff9c7913ffc75",
+      "full_frame_hex": "0124011090817263544536271809aabbccddeeff56c45692600c569a569c2fd162f846072cc97e8403857b6e0a5ff9c7913ffc75",
       "total_bytes": 52
     },
-    "tampered_tag_1bit_hex": "0124011090817263544536271809aabbccddeeff3ebd7c6071b9423938770aee16e104b0364be02255aeaf3ef14437c0e990ec75",
+    "tampered_tag_1bit_hex": "0124011090817263544536271809aabbccddeeff56c45692600c569a569c2fd162f846072cc97e8403857b6e0a5ff9c7913fec75",
     "expected_tamper_error": "ERR_HMAC_FAILED",
     "cmd_change_master_pin_sample": {
       "nonce_hex": "33445566778899aabbccddeeff001122",
@@ -162,19 +162,19 @@
     "resp_logs_page_6_records": {
       "header_hex": "01a20780",
       "iv_hex": "5152535455565758595a5b5c5d5e5f60",
-      "plaintext_hex": "0c00000006000100acfc186b01000e0f00004f0b562a3ab685ab0200e8fc186b0200e4133d132ca138e01a8eba72030024fd186b040300000000cab004d2242b682e040060fd186b0602000000006f8f11cb7058474705009cfd186b0700e4133d13523ae2d2a856344a0600d8fd186b030000000000f49cfd5c81f869d6",
-      "ciphertext_hex": "f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e682891b0cdc8732706bd64b7e56c822a8cabccd6d3af6f7ee1d0b820634706fd4ddab3ca9cd97bf750ae4f6268dfa524476ac268dbb911fabbbd5b2622096d8276b0869124c6b45cefe77eb72fc2c3ffc5f38ebed2154c37c6406b82da43ea85ded",
-      "hmac_tag_hex": "b60ff2d216b85a90e96609715aca8a2b",
-      "full_frame_hex": "01a207805152535455565758595a5b5c5d5e5f60f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e682891b0cdc8732706bd64b7e56c822a8cabccd6d3af6f7ee1d0b820634706fd4ddab3ca9cd97bf750ae4f6268dfa524476ac268dbb911fabbbd5b2622096d8276b0869124c6b45cefe77eb72fc2c3ffc5f38ebed2154c37c6406b82da43ea85dedb60ff2d216b85a90e96609715aca8a2b",
+      "plaintext_hex": "0c00000006000100acfc186b01000e0f00004f0b562a3ab685ab0200e8fc186b02001706056038b0ecc405076a77030024fd186b040300000000079b669bfad97040040060fd186b06020000000097dad8d64d151a7705009cfd186b070017060560f5f5df40e1bc44290600d8fd186b0300000000001eb81037476dd042",
+      "ciphertext_hex": "f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e6824ad839e8ced4e9a054927aa20228951f85368f63243f9d23fe5e949ee6bff7e4701a5cb1d837c8bc93d645cc71b1baeab7a057d03142c66a0e2a34c6cddc20d7af2bd0a2f6a952c8c31cbdc30fd76062270f6df7119344be7b52fb64066a71e2",
+      "hmac_tag_hex": "67985376cf5c54b5128d882284eff92b",
+      "full_frame_hex": "01a207805152535455565758595a5b5c5d5e5f60f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e6824ad839e8ced4e9a054927aa20228951f85368f63243f9d23fe5e949ee6bff7e4701a5cb1d837c8bc93d645cc71b1baeab7a057d03142c66a0e2a34c6cddc20d7af2bd0a2f6a952c8c31cbdc30fd76062270f6df7119344be7b52fb64066a71e267985376cf5c54b5128d882284eff92b",
       "total_bytes": 164
     },
     "records_20b_hex": [
       "0100acfc186b01000e0f00004f0b562a3ab685ab",
-      "0200e8fc186b0200e4133d132ca138e01a8eba72",
-      "030024fd186b040300000000cab004d2242b682e",
-      "040060fd186b0602000000006f8f11cb70584747",
-      "05009cfd186b0700e4133d13523ae2d2a856344a",
-      "0600d8fd186b030000000000f49cfd5c81f869d6"
+      "0200e8fc186b02001706056038b0ecc405076a77",
+      "030024fd186b040300000000079b669bfad97040",
+      "040060fd186b06020000000097dad8d64d151a77",
+      "05009cfd186b070017060560f5f5df40e1bc4429",
+      "0600d8fd186b0300000000001eb81037476dd042"
     ]
   },
   "vector_06_ble_fallback_chunking_mtu23": {
@@ -185,39 +185,39 @@
     "chunks_hex": [
       "000a01a207805152535455565758595a5b5c5d5e",
       "010a5f60f44dff3a0518d77b3eb7234f14c374ec",
-      "020adffcf2233d400fbf22ce6aaf5f47e682891b",
-      "030a0cdc8732706bd64b7e56c822a8cabccd6d3a",
-      "040af6f7ee1d0b820634706fd4ddab3ca9cd97bf",
-      "050a750ae4f6268dfa524476ac268dbb911fabbb",
-      "060ad5b2622096d8276b0869124c6b45cefe77eb",
-      "070a72fc2c3ffc5f38ebed2154c37c6406b82da4",
-      "080a3ea85dedb60ff2d216b85a90e96609715aca",
-      "090a8a2b"
+      "020adffcf2233d400fbf22ce6aaf5f47e6824ad8",
+      "030a39e8ced4e9a054927aa20228951f85368f63",
+      "040a243f9d23fe5e949ee6bff7e4701a5cb1d837",
+      "050ac8bc93d645cc71b1baeab7a057d03142c66a",
+      "060a0e2a34c6cddc20d7af2bd0a2f6a952c8c31c",
+      "070abdc30fd76062270f6df7119344be7b52fb64",
+      "080a066a71e267985376cf5c54b5128d882284ef",
+      "090af92b"
     ],
-    "reassembled_frame_hex": "01a207805152535455565758595a5b5c5d5e5f60f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e682891b0cdc8732706bd64b7e56c822a8cabccd6d3af6f7ee1d0b820634706fd4ddab3ca9cd97bf750ae4f6268dfa524476ac268dbb911fabbbd5b2622096d8276b0869124c6b45cefe77eb72fc2c3ffc5f38ebed2154c37c6406b82da43ea85dedb60ff2d216b85a90e96609715aca8a2b"
+    "reassembled_frame_hex": "01a207805152535455565758595a5b5c5d5e5f60f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e6824ad839e8ced4e9a054927aa20228951f85368f63243f9d23fe5e949ee6bff7e4701a5cb1d837c8bc93d645cc71b1baeab7a057d03142c66a0e2a34c6cddc20d7af2bd0a2f6a952c8c31cbdc30fd76062270f6df7119344be7b52fb64066a71e267985376cf5c54b5128d882284eff92b"
   },
   "vector_07_offline_pin_duration_45h_cycle_walk": {
     "description": "Offline PIN Duration=45h exercising Cycle-Walking >= 2 iterations",
     "device_id": 2712847316,
-    "start_hour_utc": 499124,
+    "start_hour_utc": 499123,
     "duration_hours": 45,
     "pin_type": 0,
-    "end_hour_utc": 499169,
-    "k_t_hex": "e7082f7d9806e35846ba29bd5e128ee9d7d7294021d67fd4b71a8cc9ee2da998",
-    "auth_tag_17bit": 91064,
-    "auth_tag_hex": "0x163b8",
-    "plaintext_30bit": 23684024,
-    "plaintext_30bit_hex": "0x016963b8",
+    "end_hour_utc": 499168,
+    "k_t_hex": "884af3bd9124aa60a025d76212b8da4b203787e4258eb6acb20b2a49957821e6",
+    "auth_tag_17bit": 31598,
+    "auth_tag_hex": "0x07b6e",
+    "plaintext_30bit": 23624558,
+    "plaintext_30bit_hex": "0x01687b6e",
     "cycle_walk_steps": 2,
     "intermediate_values_hex": [
-      "0x3e44ff6c",
-      "0x35c39791"
+      "0x3f1b9455",
+      "0x10276b83"
     ],
-    "pin_code": "902010769",
-    "pin_hash_8b_hex": "e4133d13302fd862",
-    "verify_activation_utc_sec": 1796853720,
-    "verify_phase1_reuse_utc_sec": 1796954400,
-    "verify_expired_utc_sec": 1797012000
+    "pin_code": "271018883",
+    "pin_hash_8b_hex": "1706056097dcf8be",
+    "verify_activation_utc_sec": 1796850120,
+    "verify_phase1_reuse_utc_sec": 1796950800,
+    "verify_expired_utc_sec": 1797008400
   },
   "vector_08_offline_pin_duration_2h_late_reject": {
     "description": "Offline PIN Short Duration=2h verifying delta < d enforcement (late activation at delta=5 rejected)",
@@ -227,11 +227,11 @@
     "pin_type": 0,
     "end_hour_utc": 499113,
     "k_t_hex": "f35638b908f685df0a22b5faf135537bc0ae6354aae1bd67f8a29f79138c2fc2",
-    "auth_tag_17bit": 48354,
-    "plaintext_30bit_hex": "0x0010bce2",
-    "cycle_walk_steps": 1,
-    "pin_code": "762249540",
-    "pin_hash_8b_hex": "d353607e3261cba6",
+    "auth_tag_17bit": 28983,
+    "plaintext_30bit_hex": "0x00107137",
+    "cycle_walk_steps": 2,
+    "pin_code": "254511199",
+    "pin_hash_8b_hex": "36a5e907b73debf0",
     "valid_at_delta_1_utc_sec": 1796803200,
     "late_reject_delta_5_utc_sec": 1796817600,
     "expected_late_status": "SL_ERR_PIN_EXPIRED"
@@ -244,11 +244,11 @@
     "pin_type": 1,
     "expire_hour_utc": 499136,
     "k_t_hex": "56e3872cdcb60366b061e72f152d7c1d212e4db6da15d0162fda13138e67d068",
-    "auth_tag_17bit": 102554,
-    "plaintext_30bit_hex": "0x0003909a",
+    "auth_tag_17bit": 19747,
+    "plaintext_30bit_hex": "0x00024d23",
     "cycle_walk_steps": 1,
-    "pin_code": "681323681",
-    "pin_hash_8b_hex": "0053e9890608ca98",
+    "pin_code": "640042546",
+    "pin_hash_8b_hex": "d6caafffa7347fdb",
     "verify_first_use_utc_sec": 1796814000,
     "expected_second_use_status": "SL_ERR_REPLAY_DETECTED"
   },
@@ -261,11 +261,11 @@
     "end_hour_utc": 4294967295,
     "end_hour_utc_hex": "0xffffffff",
     "k_t_hex": "f07fc6f1b20b51cf10e4e285f9331fdc724a6cd1e527160a11d2d5b7f362acea",
-    "auth_tag_17bit": 62385,
-    "plaintext_30bit_hex": "0x0004f3b1",
+    "auth_tag_17bit": 120966,
+    "plaintext_30bit_hex": "0x0005d886",
     "cycle_walk_steps": 1,
-    "pin_code": "638409252",
-    "pin_hash_8b_hex": "8528f7476815cbd9",
+    "pin_code": "148758633",
+    "pin_hash_8b_hex": "88e9d3c924e2c3a7",
     "verify_activation_utc_sec": 1796821200
   },
   "vector_11_master_pin_pbkdf2": {
@@ -296,9 +296,9 @@
         "timestamp_utc": 1796799720,
         "event_type": 2,
         "result_code": 0,
-        "pin_short_id_hex": "e4133d13",
-        "record_20b_hex": "0200e8fc186b0200e4133d132ca138e01a8eba72",
-        "chain_hash_8b_hex": "2ca138e01a8eba72"
+        "pin_short_id_hex": "17060560",
+        "record_20b_hex": "0200e8fc186b02001706056038b0ecc405076a77",
+        "chain_hash_8b_hex": "38b0ecc405076a77"
       },
       {
         "index": 2,
@@ -307,8 +307,8 @@
         "event_type": 4,
         "result_code": 3,
         "pin_short_id_hex": "00000000",
-        "record_20b_hex": "030024fd186b040300000000cab004d2242b682e",
-        "chain_hash_8b_hex": "cab004d2242b682e"
+        "record_20b_hex": "030024fd186b040300000000079b669bfad97040",
+        "chain_hash_8b_hex": "079b669bfad97040"
       },
       {
         "index": 3,
@@ -317,8 +317,8 @@
         "event_type": 6,
         "result_code": 2,
         "pin_short_id_hex": "00000000",
-        "record_20b_hex": "040060fd186b0602000000006f8f11cb70584747",
-        "chain_hash_8b_hex": "6f8f11cb70584747"
+        "record_20b_hex": "040060fd186b06020000000097dad8d64d151a77",
+        "chain_hash_8b_hex": "97dad8d64d151a77"
       },
       {
         "index": 4,
@@ -326,15 +326,15 @@
         "timestamp_utc": 1796799900,
         "event_type": 7,
         "result_code": 0,
-        "pin_short_id_hex": "e4133d13",
-        "record_20b_hex": "05009cfd186b0700e4133d13523ae2d2a856344a",
-        "chain_hash_8b_hex": "523ae2d2a856344a"
+        "pin_short_id_hex": "17060560",
+        "record_20b_hex": "05009cfd186b070017060560f5f5df40e1bc4429",
+        "chain_hash_8b_hex": "f5f5df40e1bc4429"
       }
     ],
-    "final_chain_hash_hex": "523ae2d2a856344a",
+    "final_chain_hash_hex": "f5f5df40e1bc4429",
     "tamper_case": {
       "tampered_record_index": 2,
-      "tampered_record_20b_hex": "030024fd186b050300000000cab004d2242b682e",
+      "tampered_record_20b_hex": "030024fd186b050300000000079b669bfad97040",
       "expected_valid": false,
       "expected_failing_index": 2
     }

@@ -3,7 +3,7 @@
 ================================================================================
 MODULE      : gen_vectors.py
 TITLE       : Offline Smart Door Lock v1.0 — Frozen JSON Test Vector Generator
-OUTPUT      : tests/vectors/smartlock_v1_vectors.json (12 Cross-Platform Vectors)
+OUTPUT      : tests/vectors/crypto_vectors_v1.json (12 Cross-Platform Vectors)
 SPEC REF    : Frozen Single Source of Truth (SPEC v1.0 / Doc #1-#6)
 ================================================================================
 
@@ -39,7 +39,12 @@ import smartlock_ref as ref
 
 
 def _frame_to_dict(frame: ref.EncryptedFrame) -> dict[str, Any]:
-    """Serialize an EncryptedFrame into hex-encoded JSON fields for C/Dart tests."""
+    """
+    Purpose     : Serialize an EncryptedFrame into hex-encoded JSON fields for C/Dart tests.
+    Parameters  :
+        frame [in] : EncryptedFrame, encrypted BLE frame bundle to serialize.
+    Returns     : dict[str, Any], JSON-ready dictionary of hex strings and `total_bytes`.
+    """
     return {
         "header_hex": frame.header.hex(),
         "iv_hex": frame.iv.hex(),
@@ -52,7 +57,15 @@ def _frame_to_dict(frame: ref.EncryptedFrame) -> dict[str, Any]:
 
 
 def _flip_bit(buf: bytes, byte_index: int, bit_mask: int = 0x01) -> bytes:
-    """Return a copy of `buf` with `bit_mask` XORed at `byte_index` (tamper fixture)."""
+    """
+    Purpose     : Return a mutated copy of `buf` with `bit_mask` XORed at `byte_index`.
+    Parameters  :
+        buf        [in] : bytes, original valid frame or log record buffer.
+        byte_index [in] : int in [0, len(buf) - 1], target byte offset to corrupt.
+        bit_mask   [in] : int (uint8, default 0x01), XOR mask selecting flipped bit(s).
+    Returns     : bytes, newly allocated mutated copy leaving `buf` unmodified.
+    Raises      : IndexError if `byte_index` is outside `[0, len(buf) - 1]`.
+    """
     if (byte_index < 0) or (byte_index >= len(buf)):
         raise IndexError(f"byte_index {byte_index} out of bounds for length {len(buf)}")
     mutated = bytearray(buf)
@@ -71,6 +84,15 @@ def _find_cycle_walk_duration_pin(
     """
     Purpose     : Deterministically locate the first StartHour >= `base_start_hour`
                   whose 30-bit Feistel output triggers Cycle-Walking (>= `min_steps`).
+    Parameters  :
+        k_pin           [in] : bytes (32B), root Offline Time-PIN key.
+        device_id       [in] : int (uint32), lock identifier.
+        base_start_hour [in] : int (uint32), starting UTC hour for deterministic scan.
+        duration_hours  [in] : int in [1, 672], Duration PIN length in hours.
+        min_steps       [in] : int (default 2), minimum Cycle-Walking invocations required.
+        search_limit    [in] : int (default 256), bounded loop upper limit.
+    Returns     : GeneratedPinResult for the first matching StartHour.
+    Raises      : RuntimeError if no candidate reaches `min_steps` within `search_limit`.
     Invariant   : Bounded search (`search_limit = 256`) prevents infinite search;
                   P(steps >= 2) = 1 - 10^9 / 2^30 ~ 6.87%, so expected tries ~ 14.5.
     """
@@ -98,7 +120,9 @@ def _find_cycle_walk_duration_pin(
 def generate_all_vectors() -> dict[str, Any]:
     """
     Purpose     : Construct and self-verify all 12 frozen cross-platform test vectors.
-    Postconds   : Returns JSON-serializable dictionary covering Vectors 1..12.
+    Parameters  : None.
+    Returns     : dict[str, Any], JSON-serializable dictionary covering Vectors 1..12.
+    Raises      : AssertionError / ValueError / RuntimeError on any self-check failure.
     """
     # Deterministic root material (NEVER use in production locks)
     master_seed = bytes.fromhex(
@@ -141,7 +165,7 @@ def generate_all_vectors() -> dict[str, Any]:
     f_prov_confirm = ref.build_encrypted_frame(
         ref.CMD_PROVISION_CONFIRM,
         0x00,
-        ref.pack_provision_confirm_payload(epoch_init, reserved=0),
+        ref.pack_provision_confirm_payload(ref.PROVISION_CONFIRM_MAGIC),
         keys,
         prov_nonce,
         iv_prov_c,
@@ -164,12 +188,17 @@ def generate_all_vectors() -> dict[str, Any]:
     f_resp_nonce = ref.build_plain_frame(
         ref.RESP_NONCE,
         ref.FLAG_IS_RESPONSE,
-        ref.pack_resp_nonce_payload(unlock_nonce, lock_state=0x00, batt_pct=90),
+        ref.pack_resp_nonce_payload(
+            unlock_nonce,
+            lock_state=0x00,
+            rtc_trusted=1,
+            anchor_chain_hash=ref.GENESIS_CHAIN_HASH,
+        ),
     )
     f_cmd_unlock = ref.build_encrypted_frame(
         ref.CMD_UNLOCK,
         0x00,
-        ref.pack_cmd_unlock_payload(action=0x01, hold_sec=5, reserved=0),
+        ref.pack_cmd_unlock_payload(action=0x01),
         keys,
         unlock_nonce,
         iv_unlock_c,
@@ -641,9 +670,13 @@ def generate_all_vectors() -> dict[str, Any]:
 
 
 def main() -> None:
-    """Write frozen vectors to tests/vectors/smartlock_v1_vectors.json and print summary."""
+    """
+    Purpose     : CLI entry point; generates and writes `tests/vectors/crypto_vectors_v1.json`.
+    Parameters  : None.
+    Returns     : None.
+    """
     repo_root = Path(__file__).resolve().parents[2]
-    out_path = repo_root / "tests" / "vectors" / "smartlock_v1_vectors.json"
+    out_path = repo_root / "tests" / "vectors" / "crypto_vectors_v1.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     vectors = generate_all_vectors()

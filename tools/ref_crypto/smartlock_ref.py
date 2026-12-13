@@ -167,8 +167,10 @@ LOGS_PER_PAGE: Final[int] = 6                   # Max 6 records -> 164B <= 182B 
 GENESIS_CHAIN_HASH: Final[bytes] = b"\x00" * CHAIN_HASH_SIZE
 
 # BLE Transport & Protocol Constants
-UNPAIR_MAGIC: Final[int] = 0x554E5052           # ASCII "UNPR"
-ATT_NOTIFY_OVERHEAD: Final[int] = 3             # ATT Opcode(1B) + Handle(2B)
+PROVISION_CONFIRM_MAGIC: Final[int] = 0x4F4B3031  # ASCII "OK01" LE wire order
+UNPAIR_MAGIC: Final[int] = 0x554E5052             # ASCII "UNPR"
+RTC_MAX_FUTURE_JUMP_SEC: Final[int] = 365 * 86400
+ATT_NOTIFY_OVERHEAD: Final[int] = 3               # ATT Opcode(1B) + Handle(2B)
 CHUNK_SUBHEADER_SIZE: Final[int] = 2            # ChunkIdx(1B) + TotalChunks(1B)
 MTU_NO_CHUNK_THRESHOLD: Final[int] = 185        # ATT payload = 182B
 BLE_MAX_FRAME_SIZE: Final[int] = 256            # Static RX/TX buffer cap (MISRA)
@@ -207,6 +209,14 @@ class KeySet:
 class EncryptedFrame:
     """
     Complete BLE v1.0 Encrypt-then-MAC frame components for vector inspection.
+
+    Attributes:
+        header     : 4-byte Little-Endian frame header [Ver, Opcode, Flags, PayloadLen].
+        iv         : 16-byte AES-128-CBC initialization vector.
+        plaintext  : Original unpadded Little-Endian payload bytes.
+        ciphertext : PKCS#7-padded AES-128-CBC ciphertext bytes (multiple of 16B).
+        tag        : 16-byte truncated HMAC-SHA256 authentication tag.
+        full_frame : Concatenated wire frame (header || iv || ciphertext || tag).
     """
 
     header: bytes
@@ -221,6 +231,20 @@ class EncryptedFrame:
 class GeneratedPinResult:
     """
     Output of Offline Time-PIN generation including Cycle-Walking trace metadata.
+
+    Attributes:
+        pin_code            : 9-digit zero-padded decimal ASCII PIN string.
+        pin_int             : Integer representation in [0, 999999999].
+        pin_hash_8b         : 8-byte SHA-256(K_PIN || uint32_BE(pin_int))[:8] lookup hash.
+        start_hour_utc      : Floor(UnixTime_start / 3600) used as Feistel Tweak T.
+        duration_hours      : Duration in hours (1..672 for Duration, 0 otherwise).
+        pin_type            : Policy type (0=Duration, 1=One-time, 2=Permanent).
+        end_hour_utc        : Expiry UTC hour, or 0xFFFFFFFF for Permanent.
+        k_t                 : 32-byte per-hour tweak session key.
+        auth_tag            : 17-bit integer AuthTag embedded in plaintext.
+        plaintext_30bit     : Packed 30-bit integer before Feistel encryption.
+        cycle_walk_steps    : Number of 6-round Feistel invocations (>= 1).
+        intermediate_values : Tuple of 30-bit outputs per Cycle-Walking step.
     """
 
     pin_code: str
@@ -241,6 +265,15 @@ class GeneratedPinResult:
 class DecodedPinResult:
     """
     Output of Phase 2 Feistel candidate verification at a specific start hour.
+
+    Attributes:
+        status           : "OK" if valid, or "PIN_EXPIRED" if tag valid but delta >= d.
+        pin_type         : Decoded policy type (0=Duration, 1=One-time, 2=Permanent).
+        start_hour_utc   : Matched candidate StartHour T.
+        duration_hours   : Decoded duration in hours (1..672 for Duration, 0 otherwise).
+        end_hour_utc     : Computed expiry UTC hour (or 0xFFFFFFFF for Permanent).
+        auth_tag         : Verified 17-bit AuthTag integer.
+        cycle_walk_steps : Number of inverse Cycle-Walking decrypt steps taken.
     """
 
     status: str  # "OK" | "PIN_EXPIRED"
@@ -253,7 +286,15 @@ class DecodedPinResult:
 
 
 def _require_bytes(data: bytes, expected_len: int, name: str) -> None:
-    """Validate that `data` is a `bytes` object of exact length `expected_len`."""
+    """
+    Purpose     : Validate that an argument is a `bytes` object of exact length.
+    Parameters  :
+        data         [in] : bytes, byte buffer to check.
+        expected_len [in] : int, exact required length in bytes (>= 0).
+        name         [in] : str, parameter name used in diagnostic error messages.
+    Returns     : None.
+    Raises      : TypeError if not `bytes`; ValueError if length mismatches.
+    """
     if not isinstance(data, bytes):
         raise TypeError(f"{name} must be bytes, got {type(data).__name__}")
     if len(data) != expected_len:
@@ -261,7 +302,14 @@ def _require_bytes(data: bytes, expected_len: int, name: str) -> None:
 
 
 def _require_u32(val: int, name: str) -> None:
-    """Validate that `val` is an integer within unsigned 32-bit range [0, 0xFFFFFFFF]."""
+    """
+    Purpose     : Validate that an integer fits in unsigned 32-bit range [0, 0xFFFFFFFF].
+    Parameters  :
+        val  [in] : int (non-bool), integer value to validate.
+        name [in] : str, parameter name used in diagnostic error messages.
+    Returns     : None.
+    Raises      : TypeError if bool or non-int; ValueError if outside uint32 bounds.
+    """
     if isinstance(val, bool) or not isinstance(val, int):
         raise TypeError(f"{name} must be int")
     if (val < 0) or (val > 0xFFFFFFFF):
@@ -269,7 +317,14 @@ def _require_u32(val: int, name: str) -> None:
 
 
 def _require_u16(val: int, name: str) -> None:
-    """Validate that `val` is an integer within unsigned 16-bit range [0, 0xFFFF]."""
+    """
+    Purpose     : Validate that an integer fits in unsigned 16-bit range [0, 0xFFFF].
+    Parameters  :
+        val  [in] : int (non-bool), integer value to validate.
+        name [in] : str, parameter name used in diagnostic error messages.
+    Returns     : None.
+    Raises      : TypeError if bool or non-int; ValueError if outside uint16 bounds.
+    """
     if isinstance(val, bool) or not isinstance(val, int):
         raise TypeError(f"{name} must be int")
     if (val < 0) or (val > 0xFFFF):
@@ -277,7 +332,14 @@ def _require_u16(val: int, name: str) -> None:
 
 
 def _require_u8(val: int, name: str) -> None:
-    """Validate that `val` is an integer within unsigned 8-bit range [0, 0xFF]."""
+    """
+    Purpose     : Validate that an integer fits in unsigned 8-bit range [0, 0xFF].
+    Parameters  :
+        val  [in] : int (non-bool), integer value to validate.
+        name [in] : str, parameter name used in diagnostic error messages.
+    Returns     : None.
+    Raises      : TypeError if bool or non-int; ValueError if outside uint8 bounds.
+    """
     if isinstance(val, bool) or not isinstance(val, int):
         raise TypeError(f"{name} must be int")
     if (val < 0) or (val > 0xFF):
@@ -285,7 +347,15 @@ def _require_u8(val: int, name: str) -> None:
 
 
 def _validate_ascii_digits(pin_str: str, expected_len: int, name: str) -> None:
-    """Validate that `pin_str` consists strictly of `expected_len` ASCII digits '0'..'9'."""
+    """
+    Purpose     : Validate a fixed-length string contains only ASCII digits '0'..'9'.
+    Parameters  :
+        pin_str      [in] : str, PIN string to validate.
+        expected_len [in] : int, exact required character count (e.g., 6 or 9).
+        name         [in] : str, parameter name used in diagnostic error messages.
+    Returns     : None.
+    Raises      : TypeError if not `str`; ValueError on length or non-ASCII-digit char.
+    """
     if not isinstance(pin_str, str):
         raise TypeError(f"{name} must be str")
     if len(pin_str) != expected_len:
@@ -305,8 +375,13 @@ def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
     """
     Purpose     : Compute RFC 5869 HKDF-SHA256 key material.
     Spec Ref    : Context Sec 3.2; Doc #2 Sec 2.2
-    Preconds    : ikm non-empty bytes; length in [1, 255 * 32].
-    Postconds   : Returns exactly `length` derived bytes.
+    Parameters  :
+        ikm    [in] : bytes, non-empty Input Keying Material.
+        salt   [in] : bytes, optional salt (empty bytes treated as RFC 5869 zero-salt).
+        info   [in] : bytes, application/domain separation context label.
+        length [in] : int, output key length in bytes, in [1, 255 * 32].
+    Returns     : bytes, exactly `length` derived key bytes.
+    Raises      : TypeError / ValueError on invalid types or out-of-range length.
     """
     if (not isinstance(ikm, bytes)) or (len(ikm) == 0):
         raise ValueError("HKDF IKM must be non-empty bytes")
@@ -329,8 +404,11 @@ def derive_keys(master_seed: bytes, device_id: int) -> KeySet:
     """
     Purpose     : Derive the 3 domain-separated keys (K_ENC, K_MAC, K_PIN) from Master_Seed.
     Spec Ref    : Context Sec 3.2; Doc #2 Sec 2.2
-    Preconds    : len(master_seed) == 32; 0 <= device_id <= 0xFFFFFFFF.
-    Postconds   : Returns KeySet with K_ENC (16B), K_MAC (32B), K_PIN (32B).
+    Parameters  :
+        master_seed [in] : bytes (32B), root TRNG secret shared during BLE provisioning.
+        device_id   [in] : int (uint32), lock identifier encoded Big-Endian as HKDF salt.
+    Returns     : KeySet containing K_ENC (16B), K_MAC (32B), and K_PIN (32B).
+    Raises      : TypeError / ValueError if `master_seed` != 32B or `device_id` invalid.
     Security    : Salt MUST be uint32_BE(device_id) so distinct locks derive isolated keys
                   even if seeds were tested with identical inputs.
     """
@@ -356,8 +434,12 @@ def aes_128_cbc_encrypt(key: bytes, iv: bytes, plaintext: bytes) -> bytes:
     """
     Purpose     : Encrypt arbitrary-length plaintext with AES-128-CBC and PKCS#7 padding.
     Spec Ref    : Doc #2 Sec 2.2
-    Preconds    : len(key) == 16; len(iv) == 16; plaintext is bytes.
-    Postconds   : Returns ciphertext whose length is a multiple of 16 bytes (>= 16B).
+    Parameters  :
+        key       [in] : bytes (16B), AES-128 encryption key (`K_ENC`).
+        iv        [in] : bytes (16B), random initialization vector for CBC chaining.
+        plaintext [in] : bytes, unpadded payload bytes (0 or more bytes).
+    Returns     : bytes, ciphertext whose length is a positive multiple of 16 bytes.
+    Raises      : TypeError / ValueError on invalid key, IV, or non-bytes plaintext.
     """
     _require_bytes(key, KEY_SIZE_16B, "k_enc")
     _require_bytes(iv, IV_SIZE, "iv")
@@ -376,9 +458,13 @@ def aes_128_cbc_decrypt(key: bytes, iv: bytes, ciphertext: bytes) -> bytes:
     """
     Purpose     : Decrypt AES-128-CBC ciphertext and strip PKCS#7 padding.
     Spec Ref    : Doc #2 Sec 2.2
-    Preconds    : len(key) == 16; len(iv) == 16; len(ciphertext) >= 16 and % 16 == 0.
-                  CALLER MUST VERIFY HMAC TAG BEFORE CALLING THIS FUNCTION (EtM).
-    Failure     : Raises ValueError on invalid length or bad PKCS#7 padding.
+    Parameters  :
+        key        [in] : bytes (16B), AES-128 key (`K_ENC`).
+        iv         [in] : bytes (16B), initialization vector from frame.
+        ciphertext [in] : bytes (>= 16B, multiple of 16B), authenticated ciphertext.
+    Returns     : bytes, unpadded plaintext payload.
+    Raises      : ValueError on invalid ciphertext length or malformed PKCS#7 padding.
+    Security    : CALLER MUST VERIFY HMAC TAG BEFORE CALLING THIS FUNCTION (EtM).
     """
     _require_bytes(key, KEY_SIZE_16B, "k_enc")
     _require_bytes(iv, IV_SIZE, "iv")
@@ -406,6 +492,14 @@ def compute_ble_hmac_tag(
     Purpose     : Compute 16-byte truncated HMAC-SHA256 authentication tag for BLE frame.
     Formula     : HMAC-SHA256(K_MAC, Header[4B] || Nonce[16B] || IV[16B] || CT)[:16]
     Spec Ref    : Doc #2 Sec 2.2
+    Parameters  :
+        k_mac      [in] : bytes (32B), HMAC-SHA256 key (`K_MAC`).
+        header     [in] : bytes (4B), BLE common header [Ver, Opcode, Flags, PayloadLen].
+        nonce      [in] : bytes (16B), single-use session challenge Nonce.
+        iv         [in] : bytes (16B), AES-CBC initialization vector.
+        ciphertext [in] : bytes (multiple of 16B), encrypted payload bytes.
+    Returns     : bytes (16B), truncated authentication tag.
+    Raises      : ValueError / TypeError on wrong buffer sizes.
     Security    : Header is covered (including Opcode and FLAG_IS_RESPONSE) to prevent
                   reflection attacks; Nonce is covered to bind frame to one session challenge.
     """
@@ -425,7 +519,12 @@ def build_plain_frame(opcode: int, flags: int, payload: bytes) -> bytes:
     """
     Purpose     : Construct an unencrypted Mode A BLE frame (Header || Plaintext).
     Spec Ref    : Doc #2 Sec 2.1, 2.2 (allowed ONLY for PROVISION_INIT/SEED, HELLO, NONCE, early ERR).
-    Preconds    : FLAG_ENCRYPTED must NOT be set; len(payload) <= 255.
+    Parameters  :
+        opcode  [in] : int (uint8), command or response opcode.
+        flags   [in] : int (uint8), flag bitmask (FLAG_ENCRYPTED must be 0, bits 3..7 must be 0).
+        payload [in] : bytes (len <= 255), unencrypted Little-Endian payload bytes.
+    Returns     : bytes, 4-byte Header concatenated with `payload`.
+    Raises      : ValueError / TypeError if FLAG_ENCRYPTED is set or bounds are violated.
     """
     _require_u8(opcode, "opcode")
     _require_u8(flags, "flags")
@@ -453,7 +552,15 @@ def build_encrypted_frame(
     Purpose     : Construct a Mode B Encrypt-then-MAC BLE frame:
                   Header[4B] || IV[16B] || Ciphertext[N*16B] || Tag[16B].
     Spec Ref    : Doc #2 Sec 2.2
-    Preconds    : keys is KeySet; len(nonce) == 16; len(iv) == 16; encrypted CT <= 240B.
+    Parameters  :
+        opcode    [in] : int (uint8), BLE opcode (0x01..0x3F or 0x80..0xFF).
+        flags     [in] : int (uint8), flag bitmask (FLAG_ENCRYPTED is forced on; bits 3..7=0).
+        plaintext [in] : bytes, Little-Endian command/response payload prior to PKCS#7 padding.
+        keys      [in] : KeySet, derived key triple (`k_enc` and `k_mac` used).
+        nonce     [in] : bytes (16B), single-use session challenge Nonce.
+        iv        [in] : bytes (16B), fresh random CBC initialization vector.
+    Returns     : EncryptedFrame dataclass with individual components and full wire bytes.
+    Raises      : ValueError / TypeError if flags, lengths, or key buffers are invalid.
     """
     _require_u8(opcode, "opcode")
     _require_u8(flags, "flags")
@@ -493,10 +600,15 @@ def verify_and_decrypt_frame(
     """
     Purpose     : Authenticate and decrypt a Mode B BLE frame (Verify-then-Decrypt).
     Spec Ref    : Doc #2 Sec 2.2 (mandatory 5-step verification order)
-    Failure     : Raises ValueError("ERR_INVALID_FRAME: ...") or ValueError("ERR_HMAC_FAILED")
-                  before attempting AES decryption if any structural or MAC check fails.
+    Parameters  :
+        frame [in] : bytes (52..256B), raw Mode B frame received from RX_CMD or TX_RESP.
+        keys  [in] : KeySet, derived key triple (`k_mac` verifies Tag, `k_enc` decrypts).
+        nonce [in] : bytes (16B), expected single-use session challenge Nonce.
+    Returns     : tuple[int, int, bytes], `(opcode, flags, plaintext)` upon success.
+    Raises      : ValueError("ERR_INVALID_FRAME: ...") on structural/header violations;
+                  ValueError("ERR_HMAC_FAILED") if Tag verification fails.
     Security    : Uses hmac.compare_digest() for constant-time Tag verification to prevent
-                  timing side-channels and padding-oracle attacks.
+                  timing side-channels and padding-oracle attacks BEFORE decrypting AES.
     """
     if not isinstance(frame, bytes):
         raise TypeError("frame must be bytes")
@@ -547,9 +659,13 @@ def chunk_ble_frame(frame: bytes, mtu: int = 23) -> list[bytes]:
     """
     Purpose     : Apply 2-byte Fallback Chunking when negotiated MTU < len(frame) + 3.
     Spec Ref    : Doc #2 Sec 4.4
-    Preconds    : frame non-empty bytes; mtu >= 6 (so slice size mtu - 5 >= 1).
-    Postconds   : Returns [frame] unchunked if mtu >= len(frame) + 3 (0B overhead),
-                  otherwise returns N chunks prefixed with [ChunkIdx(1B) | TotalChunks(1B)].
+    Parameters  :
+        frame [in] : bytes (non-empty), complete binary BLE frame to transmit.
+        mtu   [in] : int (>= 6, default 23), negotiated ATT MTU in bytes.
+    Returns     : list[bytes], `[frame]` unchunked if `mtu >= len(frame) + 3` (0B overhead),
+                  otherwise N chunks prefixed with `[ChunkIdx(1B) | TotalChunks(1B)]`
+                  where each chunk payload slice has at most `mtu - 5` bytes.
+    Raises      : ValueError if `frame` is empty, `mtu < 6`, or chunk count > 255.
     """
     if (not isinstance(frame, bytes)) or (len(frame) == 0):
         raise ValueError("frame must be non-empty bytes")
@@ -576,8 +692,11 @@ def reassemble_ble_chunks(chunks: list[bytes]) -> bytes:
     """
     Purpose     : Reassemble 2-byte Fallback Chunks back into a complete BLE frame.
     Spec Ref    : Doc #2 Sec 4.4
-    Preconds    : Non-empty list of chunks, each >= 3 bytes, sequential idx 0..total-1.
-    Failure     : Raises ValueError on empty input, header mismatch, or out-of-order chunk.
+    Parameters  :
+        chunks [in] : list[bytes], ordered chunks `[ChunkIdx(1B) | TotalChunks(1B) | Slice]`.
+    Returns     : bytes, reconstructed complete BLE frame (length <= 256B).
+    Raises      : ValueError on empty input, header mismatch, out-of-order chunk,
+                  missing chunk, or buffer overflow (> BLE_MAX_FRAME_SIZE).
     """
     if (not isinstance(chunks, list)) or (len(chunks) == 0):
         raise ValueError("chunks must be a non-empty list")
@@ -616,38 +735,84 @@ def pack_provision_seed_payload(
     confirm_nonce: bytes,
     device_id: int,
 ) -> bytes:
-    """Pack RESP_PROVISION_SEED (0x81) 52B payload: seed(32B) || nonce(16B) || device_id(uint32_LE)."""
+    """
+    Purpose     : Pack RESP_PROVISION_SEED (0x81) 52-byte Little-Endian payload.
+    Wire Layout : master_seed(32B) || confirm_nonce(16B) || device_id(uint32_LE)
+    Parameters  :
+        master_seed   [in] : bytes (32B), TRNG-generated Master_Seed.
+        confirm_nonce [in] : bytes (16B), challenge Nonce for CMD_PROVISION_CONFIRM.
+        device_id     [in] : int (uint32), lock device ID packed Little-Endian.
+    Returns     : bytes (52B), serialized payload.
+    Raises      : TypeError / ValueError on invalid lengths or out-of-range device_id.
+    """
     _require_bytes(master_seed, KEY_SIZE_32B, "master_seed")
     _require_bytes(confirm_nonce, NONCE_SIZE, "confirm_nonce")
     _require_u32(device_id, "device_id")
     return master_seed + confirm_nonce + struct.pack("<I", device_id)
 
 
-def pack_provision_confirm_payload(epoch_utc: int, reserved: int = 0) -> bytes:
-    """Pack CMD_PROVISION_CONFIRM (0x02) 8B payload: epoch_utc(uint32_LE) || reserved(uint32_LE)."""
-    _require_u32(epoch_utc, "epoch_utc")
-    _require_u32(reserved, "reserved")
-    return struct.pack("<II", epoch_utc, reserved)
+def pack_provision_confirm_payload(confirm_magic: int = PROVISION_CONFIRM_MAGIC) -> bytes:
+    """
+    Purpose     : Pack CMD_PROVISION_CONFIRM (0x02) 4-byte Little-Endian payload.
+    Wire Layout : confirm_magic(uint32_LE = 0x4F4B3031)
+    Parameters  :
+        confirm_magic [in] : int (uint32, default PROVISION_CONFIRM_MAGIC), confirmation magic constant.
+    Returns     : bytes (4B), serialized payload.
+    Raises      : TypeError / ValueError if `confirm_magic` exceeds uint32.
+    """
+    _require_u32(confirm_magic, "confirm_magic")
+    return struct.pack("<I", confirm_magic)
 
 
-def pack_resp_nonce_payload(nonce: bytes, lock_state: int, batt_pct: int) -> bytes:
-    """Pack RESP_NONCE (0x90) 18B payload: nonce(16B) || lock_state(1B) || batt_pct(1B)."""
+def pack_resp_nonce_payload(
+    nonce: bytes,
+    lock_state: int,
+    rtc_trusted: int,
+    anchor_chain_hash: bytes = GENESIS_CHAIN_HASH,
+) -> bytes:
+    """
+    Purpose     : Pack RESP_NONCE (0x90) 26-byte Little-Endian payload.
+    Wire Layout : nonce(16B) || lock_state(uint8) || rtc_trusted(uint8) || anchor_chain_hash(8B)
+    Parameters  :
+        nonce             [in] : bytes (16B), freshly generated single-use session Nonce.
+        lock_state        [in] : int (uint8), 0x00=locked, 0x01=unlocked.
+        rtc_trusted       [in] : int (uint8), 0x01=trusted, 0x00=tampered.
+        anchor_chain_hash [in] : bytes (8B, default 8x0x00), current ring-buffer anchor hash.
+    Returns     : bytes (26B), serialized payload.
+    Raises      : TypeError / ValueError on invalid Nonce/anchor length or uint8 range.
+    """
     _require_bytes(nonce, NONCE_SIZE, "nonce")
     _require_u8(lock_state, "lock_state")
-    _require_u8(batt_pct, "batt_pct")
-    return nonce + struct.pack("<BB", lock_state, batt_pct)
+    _require_u8(rtc_trusted, "rtc_trusted")
+    _require_bytes(anchor_chain_hash, CHAIN_HASH_SIZE, "anchor_chain_hash")
+    return nonce + struct.pack("<BB", lock_state, rtc_trusted) + anchor_chain_hash
 
 
-def pack_cmd_unlock_payload(action: int = 0x01, hold_sec: int = 5, reserved: int = 0) -> bytes:
-    """Pack CMD_UNLOCK (0x20) 4B payload: action(1B) || hold_sec(1B) || reserved(uint16_LE)."""
+def pack_cmd_unlock_payload(action: int = 0x01, reserved: bytes = b"\x00\x00\x00") -> bytes:
+    """
+    Purpose     : Pack CMD_UNLOCK (0x20) 4-byte Little-Endian payload.
+    Wire Layout : action(uint8) || reserved(3B)
+    Parameters  :
+        action   [in] : int (uint8, default 0x01), unlock action selector (0x01=Unlock).
+        reserved [in] : bytes (3B, default 3x0x00), reserved trailing bytes.
+    Returns     : bytes (4B), serialized payload.
+    Raises      : TypeError / ValueError on out-of-range integer or invalid reserved length.
+    """
     _require_u8(action, "action")
-    _require_u8(hold_sec, "hold_sec")
-    _require_u16(reserved, "reserved")
-    return struct.pack("<BBH", action, hold_sec, reserved)
+    _require_bytes(reserved, 3, "reserved")
+    return struct.pack("<B", action) + reserved
 
 
 def pack_cmd_sync_time_payload(epoch_utc: int, tz_offset_min: int = 0) -> bytes:
-    """Pack CMD_SYNC_TIME (0x21) 6B payload: epoch_utc(uint32_LE) || tz_offset_min(int16_LE)."""
+    """
+    Purpose     : Pack CMD_SYNC_TIME (0x21) 6-byte Little-Endian payload.
+    Wire Layout : epoch_utc(uint32_LE) || tz_offset_min(int16_LE)
+    Parameters  :
+        epoch_utc     [in] : int (uint32), authoritative Unix UTC time in seconds.
+        tz_offset_min [in] : int (int16 in [-720, 840], default 0), display timezone offset.
+    Returns     : bytes (6B), serialized payload.
+    Raises      : TypeError / ValueError if `epoch_utc` or `tz_offset_min` out of range.
+    """
     _require_u32(epoch_utc, "epoch_utc")
     if isinstance(tz_offset_min, bool) or (not isinstance(tz_offset_min, int)):
         raise TypeError("tz_offset_min must be int")
@@ -657,7 +822,15 @@ def pack_cmd_sync_time_payload(epoch_utc: int, tz_offset_min: int = 0) -> bytes:
 
 
 def pack_cmd_get_logs_payload(start_idx: int, max_count: int = LOGS_PER_PAGE) -> bytes:
-    """Pack CMD_GET_LOGS (0x22) 3B payload: start_idx(uint16_LE) || max_count(uint8)."""
+    """
+    Purpose     : Pack CMD_GET_LOGS (0x22) 3-byte Little-Endian payload.
+    Wire Layout : start_idx(uint16_LE) || max_count(uint8)
+    Parameters  :
+        start_idx [in] : int (uint16), 0-based starting record index in Audit Log.
+        max_count [in] : int (uint8 in [1, 6], default 6), max records requested per page.
+    Returns     : bytes (3B), serialized payload.
+    Raises      : TypeError / ValueError if `start_idx` > 0xFFFF or `max_count` not in [1, 6].
+    """
     _require_u16(start_idx, "start_idx")
     _require_u8(max_count, "max_count")
     if (max_count == 0) or (max_count > LOGS_PER_PAGE):
@@ -672,9 +845,16 @@ def pack_resp_logs_page_payload(
     reserved: int = 0,
 ) -> bytes:
     """
-    Pack RESP_LOGS_PAGE (0xA2) payload:
-    total_logs(uint16_LE) || start_idx(uint16_LE) || count(1B) || reserved(1B) || records[count*20B].
-    With count == 6: 6 + 120 = 126B plaintext -> 128B CT -> 164B frame (< 182B MTU).
+    Purpose     : Pack RESP_LOGS_PAGE (0xA2) Little-Endian payload (`6 + count * 20` bytes).
+                  With count == 6: 126B plaintext -> 128B CT -> 164B frame (< 182B MTU).
+    Wire Layout : total_logs(u16_LE) || start_idx(u16_LE) || count(u8) || reserved(u8) || records
+    Parameters  :
+        total_logs [in] : int (uint16), total Audit Log records currently stored on lock.
+        start_idx  [in] : int (uint16), 0-based starting index of this page.
+        records    [in] : list[bytes], 0..6 serialized 20-byte Audit Log records.
+        reserved   [in] : int (uint8, default 0), reserved alignment byte.
+    Returns     : bytes (`6 + len(records) * 20` bytes), serialized payload.
+    Raises      : TypeError / ValueError if count > 6 or any record != 20 bytes.
     """
     _require_u16(total_logs, "total_logs")
     _require_u16(start_idx, "start_idx")
@@ -689,20 +869,42 @@ def pack_resp_logs_page_payload(
 
 
 def pack_cmd_change_master_pin_payload(pin_digits: str) -> bytes:
-    """Pack CMD_CHANGE_MASTER_PIN (0x23) 7B payload: pin_len(6, 1B) || pin_ascii(6B)."""
+    """
+    Purpose     : Pack CMD_CHANGE_MASTER_PIN (0x23) 7-byte Little-Endian payload.
+    Wire Layout : pin_len(uint8 = 6) || pin_ascii(6B)
+    Parameters  :
+        pin_digits [in] : str, exactly 6 ASCII digits '0'..'9'.
+    Returns     : bytes (7B), serialized payload.
+    Raises      : TypeError / ValueError if `pin_digits` is not 6 ASCII digits.
+    """
     _validate_ascii_digits(pin_digits, MASTER_PIN_LEN, "master_pin")
     return struct.pack("<B", MASTER_PIN_LEN) + pin_digits.encode("ascii")
 
 
 def pack_cmd_blacklist_pin_payload(pin_hash_8b: bytes, expire_hour_utc: int) -> bytes:
-    """Pack CMD_BLACKLIST_PIN (0x24) 12B payload: pin_hash(8B) || expire_hour_utc(uint32_LE)."""
+    """
+    Purpose     : Pack CMD_BLACKLIST_PIN (0x24) 12-byte Little-Endian payload.
+    Wire Layout : pin_hash(8B) || expire_hour_utc(uint32_LE)
+    Parameters  :
+        pin_hash_8b     [in] : bytes (8B), SHA-256(K_PIN || ASCII(PIN))[:8].
+        expire_hour_utc [in] : int (uint32), UTC hour after which blacklist entry expires.
+    Returns     : bytes (12B), serialized payload.
+    Raises      : TypeError / ValueError on invalid hash length or uint32 overflow.
+    """
     _require_bytes(pin_hash_8b, PIN_HASH_SIZE, "pin_hash_8b")
     _require_u32(expire_hour_utc, "expire_hour_utc")
     return pin_hash_8b + struct.pack("<I", expire_hour_utc)
 
 
 def pack_cmd_unpair_payload(confirm_magic: int = UNPAIR_MAGIC) -> bytes:
-    """Pack CMD_UNPAIR (0x30) 4B payload: confirm_magic(uint32_LE = 0x554E5052)."""
+    """
+    Purpose     : Pack CMD_UNPAIR (0x30) 4-byte Little-Endian payload.
+    Wire Layout : confirm_magic(uint32_LE = 0x554E5052 "UNPR")
+    Parameters  :
+        confirm_magic [in] : int (uint32, default UNPAIR_MAGIC), confirmation magic constant.
+    Returns     : bytes (4B), serialized payload.
+    Raises      : TypeError / ValueError if `confirm_magic` is outside uint32 range.
+    """
     _require_u32(confirm_magic, "confirm_magic")
     return struct.pack("<I", confirm_magic)
 
@@ -713,7 +915,17 @@ def pack_resp_ok_payload(
     batt_mv: int,
     epoch_utc: int,
 ) -> bytes:
-    """Pack RESP_OK (0x80) 8B payload: ref_opcode(1B) || lock_state(1B) || batt_mv(u16_LE) || epoch(u32_LE)."""
+    """
+    Purpose     : Pack RESP_OK (0x80) 8-byte Little-Endian payload.
+    Wire Layout : ref_opcode(u8) || lock_state(u8) || batt_mv(u16_LE) || epoch_utc(u32_LE)
+    Parameters  :
+        ref_opcode [in] : int (uint8), opcode of the command being acknowledged.
+        lock_state [in] : int (uint8), current bolt state (0x00=locked, 0x01=unlocked).
+        batt_mv    [in] : int (uint16), battery voltage in millivolts (Little-Endian).
+        epoch_utc  [in] : int (uint32), current DS3231 Unix UTC epoch in seconds.
+    Returns     : bytes (8B), serialized payload.
+    Raises      : TypeError / ValueError if any integer field exceeds its bit width.
+    """
     _require_u8(ref_opcode, "ref_opcode")
     _require_u8(lock_state, "lock_state")
     _require_u16(batt_mv, "batt_mv")
@@ -731,6 +943,12 @@ def derive_pin_session_key(k_pin: bytes, device_id: int, start_hour_utc: int) ->
     Purpose     : Derive the per-StartHour session key K_T for Tweak-StartHour Feistel.
     Formula     : K_T = HMAC-SHA256(K_PIN, "PIN_TWEAK" || uint32_BE(device_id) || uint32_BE(T))
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.2 Step 2
+    Parameters  :
+        k_pin          [in] : bytes (32B), root Offline Time-PIN key from HKDF-SHA256.
+        device_id      [in] : int (uint32), lock identifier encoded Big-Endian.
+        start_hour_utc [in] : int (uint32), floor(UnixTime_start / 3600) encoded Big-Endian.
+    Returns     : bytes (32B), independent session key K_T bound to (device_id, T).
+    Raises      : TypeError / ValueError on invalid key length or uint32 bounds.
     Security    : Domain separator "PIN_TWEAK" prevents collision with "AUTH" or "F".
     """
     _require_bytes(k_pin, KEY_SIZE_32B, "k_pin")
@@ -745,8 +963,14 @@ def compute_pin_auth_tag(k_t: bytes, duration_hours: int, pin_type: int) -> int:
     """
     Purpose     : Compute the 17-bit AuthTag bound to session key K_T and policy (d, type).
     Formula     : H_auth = HMAC-SHA256(K_T, "AUTH" || uint16_BE(d) || uint8(type))
-                  AuthTag = (((H_auth[0] << 16) | (H_auth[1] << 8) | H_auth[2]) >> 7) & 0x1FFFF
+                  AuthTag = ((H_auth[0] << 16) | (H_auth[1] << 8) | H_auth[2]) & 0x1FFFF
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.2 Step 3 (V = 1 configuration)
+    Parameters  :
+        k_t            [in] : bytes (32B), per-StartHour tweak session key.
+        duration_hours [in] : int (uint16), duration in hours (1..672 or 0) encoded Big-Endian.
+        pin_type       [in] : int (uint8), PIN policy type (0=Duration, 1=One-time, 2=Permanent).
+    Returns     : int, 17-bit unsigned AuthTag in [0, 0x1FFFF].
+    Raises      : TypeError / ValueError on invalid `k_t` or out-of-range integers.
     """
     _require_bytes(k_t, KEY_SIZE_32B, "k_t")
     _require_u16(duration_hours, "duration_hours")
@@ -755,9 +979,9 @@ def compute_pin_auth_tag(k_t: bytes, duration_hours: int, pin_type: int) -> int:
     msg = b"AUTH" + struct.pack(">HB", duration_hours, pin_type)
     h_auth = hmac.new(k_t, msg, hashlib.sha256).digest()
 
-    # Extract top 17 MSB from first 3 bytes without modulo bias
+    # Extract lower 17 bits from first 3 bytes per SPEC v1.0
     raw_24 = (h_auth[0] << 16) | (h_auth[1] << 8) | h_auth[2]
-    return (raw_24 >> 7) & AUTH_TAG_MASK
+    return raw_24 & AUTH_TAG_MASK
 
 
 def pack_pin_plaintext(duration_hours: int, pin_type: int, auth_tag: int) -> int:
@@ -765,6 +989,12 @@ def pack_pin_plaintext(duration_hours: int, pin_type: int, auth_tag: int) -> int
     Purpose     : Pack (0, d, type, AuthTag) into the 30-bit Feistel plaintext P.
     Bit Layout  : [29: pad=0 (1b)] [28..19: d (10b)] [18..17: type (2b)] [16..0: AuthTag (17b)]
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.2 Step 3
+    Parameters  :
+        duration_hours [in] : int in [0, 1023], 10-bit duration field.
+        pin_type       [in] : int in {0, 1, 2}, 2-bit PIN type field.
+        auth_tag       [in] : int in [0, 0x1FFFF], 17-bit authentication tag.
+    Returns     : int, packed 30-bit integer with bit 29 fixed to 0.
+    Raises      : ValueError if any field exceeds its bit width or `pin_type` is invalid.
     """
     if (duration_hours < 0) or (duration_hours > DURATION_MASK):
         raise ValueError(f"duration_hours out of 10-bit range: {duration_hours}")
@@ -784,6 +1014,10 @@ def unpack_pin_plaintext(plaintext_30bit: int) -> tuple[int, int, int, int]:
     """
     Purpose     : Unpack a 30-bit integer into (pad_bit29, duration_hours, pin_type, auth_tag).
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.2 Step 3
+    Parameters  :
+        plaintext_30bit [in] : int in [0, (1 << 30) - 1], 30-bit decrypted Feistel block.
+    Returns     : tuple[int, int, int, int], `(pad_bit29, duration_hours, pin_type, auth_tag)`.
+    Raises      : ValueError if `plaintext_30bit` is outside 30-bit unsigned range.
     """
     if (plaintext_30bit < 0) or (plaintext_30bit >= (1 << FEISTEL_BLOCK_BITS)):
         raise ValueError(f"plaintext_30bit out of 30-bit range: {plaintext_30bit}")
@@ -801,6 +1035,11 @@ def _feistel_round_mask(k_t: bytes, round_idx: int, half_val: int) -> int:
     Formula     : H = HMAC-SHA256(K_T, "F" || uint8(i) || uint16_BE(half_val))
                   mask = ((H[0] << 8) | H[1]) & 0x7FFF
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.2 Step 4
+    Parameters  :
+        k_t       [in] : bytes (32B), per-StartHour tweak session key.
+        round_idx [in] : int in [0, 5], Feistel round index encoded as uint8.
+        half_val  [in] : int (15-bit), active L or R branch encoded as uint16_BE.
+    Returns     : int, 15-bit pseudo-random mask in [0, 0x7FFF].
     """
     msg = b"F" + struct.pack(">BH", round_idx, half_val & FEISTEL_HALF_MASK)
     digest = hmac.new(k_t, msg, hashlib.sha256).digest()
@@ -815,6 +1054,11 @@ def feistel_30bit_encrypt_block(k_t: bytes, x30: int) -> int:
                   - Odd  rounds (i = 1, 3, 5): R ^= F(i, L)
                   Note: Algebraically identical to 6 rounds of swap-Feistel (Doc #4 Sec 2.2)
                   because 6 is even.
+    Parameters  :
+        k_t [in] : bytes (32B), per-StartHour tweak session key.
+        x30 [in] : int in [0, (1 << 30) - 1], 30-bit input block.
+    Returns     : int in [0, (1 << 30) - 1], 30-bit permuted ciphertext block.
+    Raises      : TypeError / ValueError if `k_t` != 32B or `x30` exceeds 30 bits.
     """
     _require_bytes(k_t, KEY_SIZE_32B, "k_t")
     if (x30 < 0) or (x30 >= (1 << FEISTEL_BLOCK_BITS)):
@@ -836,6 +1080,11 @@ def feistel_30bit_decrypt_block(k_t: bytes, y30: int) -> int:
     """
     Purpose     : Run the exact inverse 6-round balanced alternating 30-bit Feistel permutation.
     Spec Ref    : Context Sec 3.5 (rounds run in reverse i = 5 -> 0).
+    Parameters  :
+        k_t [in] : bytes (32B), per-StartHour tweak session key.
+        y30 [in] : int in [0, (1 << 30) - 1], 30-bit ciphertext block.
+    Returns     : int in [0, (1 << 30) - 1], 30-bit recovered plaintext block.
+    Raises      : TypeError / ValueError if `k_t` != 32B or `y30` exceeds 30 bits.
     """
     _require_bytes(k_t, KEY_SIZE_32B, "k_t")
     if (y30 < 0) or (y30 >= (1 << FEISTEL_BLOCK_BITS)):
@@ -856,17 +1105,30 @@ def feistel_30bit_decrypt_block(k_t: bytes, y30: int) -> int:
 def compute_pin_hash_8b(k_pin: bytes, pin_code: str) -> bytes:
     """
     Purpose     : Compute the 8-byte non-reversible storage hash of a 9-digit PIN.
-    Formula     : SHA-256(K_PIN || ASCII(pin_code))[:8]
-    Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.3
+    Formula     : SHA-256(K_PIN || uint32_BE(C))[:8]
+    Spec Ref    : SPEC v1.0 Sec 2.3; Doc #4 Sec 2.3
+    Parameters  :
+        k_pin    [in] : bytes (32B), root Offline Time-PIN key.
+        pin_code [in] : str, 9 ASCII digit characters '0'..'9'.
+    Returns     : bytes (8B), truncated SHA-256 lookup hash for W/U/B tables.
+    Raises      : TypeError / ValueError if `k_pin` != 32B or `pin_code` != 9 ASCII digits.
     Security    : Flash NVS stores only PinHash_8B, never plaintext PIN digits.
     """
     _require_bytes(k_pin, KEY_SIZE_32B, "k_pin")
     _validate_ascii_digits(pin_code, PIN_DIGITS_LEN, "pin_code")
-    return hashlib.sha256(k_pin + pin_code.encode("ascii")).digest()[:PIN_HASH_SIZE]
+    pin_be = struct.pack(">I", int(pin_code, 10))
+    return hashlib.sha256(k_pin + pin_be).digest()[:PIN_HASH_SIZE]
 
 
 def _validate_pin_policy(duration_hours: int, pin_type: int) -> None:
-    """Validate frozen (duration_hours, pin_type) policy constraints."""
+    """
+    Purpose     : Validate frozen (duration_hours, pin_type) policy constraints.
+    Parameters  :
+        duration_hours [in] : int, valid hours (1..672 for Duration; 0 for One-time/Permanent).
+        pin_type       [in] : int, policy type (0=Duration, 1=One-time, 2=Permanent).
+    Returns     : None.
+    Raises      : ValueError if policy combination is outside frozen limits.
+    """
     if pin_type == PIN_TYPE_DURATION:
         if (duration_hours < DURATION_MIN_HOURS) or (duration_hours > DURATION_MAX_HOURS):
             raise ValueError(
@@ -892,9 +1154,16 @@ def generate_offline_pin(
     Purpose     : Generate a 9-digit Offline Time-PIN using Tweak-StartHour Feistel 30-bit
                   with Cycle-Walking over [0, 999,999,999].
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.2
-    Preconds    : valid k_pin (32B), u32 device_id & start_hour_utc, valid policy.
-    Postconds   : Returns 9-digit zero-padded decimal string < 10^9 and Cycle-Walking trace.
-    Failure     : Raises RuntimeError if Cycle-Walking exceeds `max_steps` (bounded loop).
+    Parameters  :
+        k_pin          [in] : bytes (32B), root Offline Time-PIN key.
+        device_id      [in] : int (uint32), target lock device ID.
+        start_hour_utc [in] : int (uint32), floor(UnixTime_start / 3600).
+        duration_hours [in] : int, hours in [1, 672] for Duration; 0 for One-time/Permanent.
+        pin_type       [in] : int in {0, 1, 2}, PIN policy type.
+        max_steps      [in] : int in [1, 64] (default 64), MISRA bounded-loop limit.
+    Returns     : GeneratedPinResult containing 9-digit zero-padded PIN and trace metadata.
+    Raises      : TypeError / ValueError on invalid arguments;
+                  RuntimeError if Cycle-Walking exceeds `max_steps` (bounded loop).
     """
     _require_bytes(k_pin, KEY_SIZE_32B, "k_pin")
     _require_u32(device_id, "device_id")
@@ -958,11 +1227,19 @@ def decrypt_and_verify_offline_pin_at_hour(
     """
     Purpose     : Attempt inverse Cycle-Walking & 3-condition verification for one StartHour T.
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.3 Phase 2
+    Parameters  :
+        k_pin                    [in] : bytes (32B), root Offline Time-PIN key.
+        device_id                [in] : int (uint32), lock device ID.
+        pin_code                 [in] : str, 9 ASCII digit characters entered by user.
+        candidate_start_hour_utc [in] : int (uint32), trial StartHour T = now_hour - delta.
+        now_hour_utc             [in] : int (uint32), current UTC hour floor(now_sec / 3600).
+        max_steps                [in] : int in [1, 64] (default 64), bounded-loop cap.
     Returns     :
         - DecodedPinResult(status="OK", ...) if all 3 conditions pass (including delta < d)
         - DecodedPinResult(status="PIN_EXPIRED", ...) if AuthTag & domain pass, but Duration
           PIN was entered after expiry (now_hour_utc >= T + d, i.e., delta >= d)
         - None if Cycle-Walking exceeded bound, bit 29 != 0, domain invalid, or AuthTag failed.
+    Raises      : TypeError / ValueError on malformed inputs.
     """
     _require_bytes(k_pin, KEY_SIZE_32B, "k_pin")
     _require_u32(device_id, "device_id")
@@ -1051,7 +1328,13 @@ def verify_offline_pin_phase2(
     Purpose     : Execute Phase 2 24-hour backward trial decryption (delta = 0..23, plus -1 at
                   minute >= 58 to tolerate minor phone/DS3231 clock skew across hour boundary).
     Spec Ref    : Context Sec 3.5; Doc #4 Sec 2.3 Phase 2
-    Returns     : ("OK", DecodedPinResult) | ("PIN_EXPIRED", DecodedPinResult) | ("AUTH_FAIL", None)
+    Parameters  :
+        k_pin       [in] : bytes (32B), root Offline Time-PIN key.
+        device_id   [in] : int (uint32), lock device ID.
+        pin_code    [in] : str, 9 ASCII digit characters entered on keypad.
+        now_utc_sec [in] : int (uint32), current DS3231 Unix UTC timestamp in seconds.
+    Returns     : ("OK", DecodedPinResult) | ("PIN_EXPIRED", DecodedPinResult) | ("AUTH_FAIL", None).
+    Raises      : TypeError / ValueError on invalid key, device_id, pin_code, or timestamp.
     """
     _require_u32(now_utc_sec, "now_utc_sec")
     now_hour_utc = now_utc_sec // 3600
@@ -1098,8 +1381,12 @@ def derive_master_pin_hash(
     """
     Purpose     : Hash the fixed 6-digit Master PIN using PBKDF2-HMAC-SHA256.
     Spec Ref    : Context Sec 3.6
-    Preconds    : pin_6digits is 6 ASCII digits; len(salt_16b) == 16; iterations >= 1.
-    Postconds   : Returns 32-byte derived key matching mbedtls_pkcs5_pbkdf2_hmac_ext().
+    Parameters  :
+        pin_6digits [in] : str, exactly 6 ASCII digits '0'..'9'.
+        salt_16b    [in] : bytes (16B), per-PIN cryptographic random salt.
+        iterations  [in] : int (>= 1, default 10000), PBKDF2 iteration count.
+    Returns     : bytes (32B), derived key matching mbedtls_pkcs5_pbkdf2_hmac_ext().
+    Raises      : TypeError / ValueError on invalid PIN digits, salt length, or iterations.
     """
     _validate_ascii_digits(pin_6digits, MASTER_PIN_LEN, "master_pin")
     _require_bytes(salt_16b, PBKDF2_SALT_SIZE, "salt_16b")
@@ -1134,6 +1421,15 @@ def build_audit_log_record(
                   || result_code(1B) || pin_short_id(4B) || chain_hash(8B)
     Chain Rule  : chain_hash = SHA-256(prev_chain_hash[8B] || record_bytes[0..11])[:8]
     Spec Ref    : Context Sec 3.4; Doc #2 Sec 3.2
+    Parameters  :
+        log_id          [in] : int (uint16), monotonic sequence number of the log entry.
+        timestamp_utc   [in] : int (uint32), DS3231 Unix UTC event timestamp in seconds.
+        event_type      [in] : int (uint8), event identifier (0x01..0x09).
+        result_code     [in] : int (uint8), 0x00=success or non-zero error/denial code.
+        pin_short_id    [in] : bytes (4B), first 4 bytes of PinHash_8B or battery mV.
+        prev_chain_hash [in] : bytes (8B, default 8x0x00), chain_hash of preceding record.
+    Returns     : bytes (20B), serialized body (12B) + chain_hash (8B).
+    Raises      : TypeError / ValueError on invalid field sizes or out-of-range integers.
     """
     _require_u16(log_id, "log_id")
     _require_u32(timestamp_utc, "timestamp_utc")
@@ -1154,7 +1450,12 @@ def verify_audit_log_chain(
     """
     Purpose     : Verify the cryptographic hash-chain across an ordered sequence of 20B logs.
     Spec Ref    : Context Sec 3.4 (supports non-zero anchor_chain_hash after 200-log wrap-around)
-    Returns     : (True, None) if all records match; (False, failing_idx) on first mismatch.
+    Parameters  :
+        records           [in] : list[bytes], chronological list of 20-byte log records.
+        anchor_chain_hash [in] : bytes (8B, default 8x0x00), preceding chain hash before record[0].
+    Returns     : tuple[bool, int | None], `(True, None)` if intact; `(False, failing_idx)`
+                  at the first corrupted or out-of-sequence record.
+    Raises      : TypeError / ValueError if `anchor_chain_hash` != 8B or `records` not a list.
     Security    : Constant-time comparison per record via hmac.compare_digest().
     """
     _require_bytes(anchor_chain_hash, CHAIN_HASH_SIZE, "anchor_chain_hash")
