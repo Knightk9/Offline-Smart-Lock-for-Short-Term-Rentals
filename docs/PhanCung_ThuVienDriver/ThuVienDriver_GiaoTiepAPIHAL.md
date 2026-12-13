@@ -1,4 +1,4 @@
-# THƯ VIỆN DRIVER ESP-IDF V5.X & GIAO DIỆN API HAL — THÀNH VIÊN 1
+# THƯ VIỆN DRIVER ESP-IDF V5.X & GIAO DIỆN API HAL 
 
 * **Dự án:** Offline Smart Lock for Short-Term Rentals (`Smart_lock`)
 * **Phân hệ:** Firmware Lớp trừu tượng phần cứng (HAL)
