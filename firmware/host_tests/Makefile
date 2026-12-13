@@ -13,7 +13,8 @@ MBEDTLS_DEF := -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"'
 # Host-portable C sources from sl_sec (append sl_offline_pin.c, sl_ble_proto.c in later steps)
 SL_SEC_SRCS := \
 	$(SL_SEC_SRC_DIR)/sl_crypto.c \
-	$(SL_SEC_SRC_DIR)/sl_offline_pin.c
+	$(SL_SEC_SRC_DIR)/sl_offline_pin.c \
+	$(SL_SEC_SRC_DIR)/sl_ble_proto.c
 
 MBEDTLS_SRCS := \
 	$(MBEDTLS_LIB)/aes.c \
@@ -27,7 +28,7 @@ MBEDTLS_SRCS := \
 
 UNITY_SRC := unity/unity.c
 MOCK_SRCS := mocks/sl_storage_mock.c
-TEST_SRCS := test_sanity.c test_sl_crypto.c test_sl_storage_mock.c test_sl_offline_pin.c
+TEST_SRCS := test_sanity.c test_sl_crypto.c test_sl_storage_mock.c test_sl_offline_pin.c test_sl_ble_proto.c
 
 BUILD_DIR := build
 COV_DIR := $(BUILD_DIR)/cov

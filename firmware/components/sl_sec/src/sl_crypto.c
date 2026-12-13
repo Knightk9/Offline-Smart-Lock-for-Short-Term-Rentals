@@ -28,7 +28,6 @@ uint32_t sl_sec_get_version(void) {
 
 /* Derive K_ENC (16B), K_MAC (32B), K_PIN (32B) from Master_Seed (32B) via
  * HKDF-SHA256 */
-/* cppcheck-suppress misra-c2012-8.7 ; public sl_crypto API called by external modules and tests */
 sl_status_t sl_crypto_derive_keys(const uint8_t master_seed[SL_KEY_SIZE_32B],
                                   uint32_t device_id, sl_keyset_t *out_keys) {
   /* Info strings for HKDF expansion (block-scoped per MISRA-C:2012 Rule 8.9) */
@@ -86,7 +85,6 @@ sl_status_t sl_crypto_derive_keys(const uint8_t master_seed[SL_KEY_SIZE_32B],
 
 /* Generate cryptographically secure random bytes (ESP32 HW TRNG / host CSPRNG)
  */
-/* cppcheck-suppress staticFunction ; public sl_crypto API */
 sl_status_t sl_crypto_random_bytes(uint8_t *out_buf, size_t len) {
   sl_status_t status = SL_OK;
 
@@ -198,7 +196,6 @@ static sl_status_t sl_crypto_compute_etm_tag(const uint8_t key[SL_KEY_SIZE_32B],
 
 /* Encrypt-then-MAC for BLE frames: AES-128-CBC (PKCS#7) + 16B truncated
  * HMAC-SHA256 */
-/* cppcheck-suppress misra-c2012-8.7 ; public sl_crypto API called by external modules and tests */
 sl_status_t sl_crypto_etm_encrypt(const sl_keyset_t *keys,
                                   const uint8_t *header, size_t header_len,
                                   const uint8_t nonce[SL_NONCE_SIZE],
@@ -294,7 +291,6 @@ sl_status_t sl_crypto_etm_encrypt(const sl_keyset_t *keys,
 }
 
 /* Verify HMAC Tag in constant time before decrypting AES-128-CBC */
-/* cppcheck-suppress misra-c2012-8.7 ; public sl_crypto API called by external modules and tests */
 sl_status_t sl_crypto_etm_decrypt(const sl_keyset_t *keys,
                                   const uint8_t *header, size_t header_len,
                                   const uint8_t nonce[SL_NONCE_SIZE],

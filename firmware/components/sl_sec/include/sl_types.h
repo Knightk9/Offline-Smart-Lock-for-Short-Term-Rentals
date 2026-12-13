@@ -36,9 +36,7 @@
 #define SL_PBKDF2_HASH_SIZE     32U
 /** @brief PBKDF2-HMAC-SHA256 iteration count for 6-digit Master PIN hashing. */
 #define SL_PBKDF2_ITERATIONS    10000U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_CHAIN_HASH_SIZE      8U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_PIN_SHORT_ID_SIZE    4U
 
 /** @brief NVS capacity limits, Audit Log framing bounds, RTC bounds, and Cycle-Walking cap. */
@@ -48,30 +46,21 @@
 #define SL_USED_OTP_MAX_ITEMS       32U
 /* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 / mocks */
 #define SL_BLACKLIST_MAX_ITEMS      32U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
+/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 / mocks */
 #define SL_AUDIT_LOG_MAX_ITEMS      200U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_LOG_RECORD_SIZE          20U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_LOGS_PER_PAGE            6U
 #define SL_MAX_CYCLE_WALK_STEPS     64U
 #define SL_RTC_MIN_VALID_UTC        1767225600U /**< 2026-01-01 00:00:00 UTC epoch floor. */
 #define SL_RTC_MAX_FUTURE_JUMP_SEC  31536000U   /**< 365 days max untrusted RTC jump. */
 
 /** @brief Frozen BLE v1.0 framing constants, bitmasks, and command magic values. */
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_BLE_PROTO_VERSION          0x01U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_BLE_PROVISION_CONFIRM_MAGIC 0x4F4B3031U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_BLE_UNPAIR_MAGIC           0x554E5052U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_BLE_FLAG_ENCRYPTED         0x01U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_BLE_FLAG_IS_RESPONSE       0x02U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_BLE_FLAG_HAS_MORE          0x04U
-/* cppcheck-suppress misra-c2012-2.5 ; public API constant used in Step 5 */
 #define SL_BLE_FLAG_VALID_MASK        0x07U
 
 /**
@@ -105,8 +94,8 @@ typedef enum {
 /**
  * @brief BLE v1.0 application-layer command opcodes (App to Lock).
  */
-/* cppcheck-suppress misra-c2012-2.3 ; public API type used in Steps 3-5 */
-/* cppcheck-suppress misra-c2012-2.4 ; public API type used in Steps 3-5 */
+/* cppcheck-suppress misra-c2012-2.3 ; enum constants cast to wire uint8_t opcode */
+/* cppcheck-suppress misra-c2012-2.4 ; enum constants cast to wire uint8_t opcode */
 typedef enum {
     SL_CMD_PROVISION_INIT    = 0x01, /**< Initiate pairing; lock returns HW TRNG seed. */
     SL_CMD_PROVISION_CONFIRM = 0x02, /**< Proof-of-possession confirming App received Master_Seed. */
@@ -122,8 +111,8 @@ typedef enum {
 /**
  * @brief BLE v1.0 application-layer response opcodes (Lock to App).
  */
-/* cppcheck-suppress misra-c2012-2.3 ; public API type used in Step 5 */
-/* cppcheck-suppress misra-c2012-2.4 ; public API type used in Step 5 */
+/* cppcheck-suppress misra-c2012-2.3 ; enum constants cast to wire uint8_t response opcode */
+/* cppcheck-suppress misra-c2012-2.4 ; enum constants cast to wire uint8_t response opcode */
 typedef enum {
     SL_RESP_OK             = 0x80, /**< Command acknowledgment (`ref_opcode || status || data`). */
     SL_RESP_PROVISION_SEED = 0x81, /**< Hardware TRNG Master_Seed + confirm_nonce + device_id. */
@@ -135,8 +124,6 @@ typedef enum {
 /**
  * @brief BLE protocol error codes carried inside `SL_RESP_ERR` payloads.
  */
-/* cppcheck-suppress misra-c2012-2.3 ; public API type used in Step 5 */
-/* cppcheck-suppress misra-c2012-2.4 ; public API type used in Step 5 */
 typedef enum {
     SL_BLE_ERR_INVALID_FRAME  = 0x01, /**< Bad version, length, flags, or unencrypted command. */
     SL_BLE_ERR_NONCE_INVALID  = 0x02, /**< Missing, expired, or already-consumed Nonce. */
@@ -151,8 +138,6 @@ typedef enum {
 /**
  * @brief Audit Log event identifiers recorded in the 20-byte hash-chained ring buffer.
  */
-/* cppcheck-suppress misra-c2012-2.3 ; public API type used in Steps 3-5 */
-/* cppcheck-suppress misra-c2012-2.4 ; public API type used in Steps 3-5 */
 typedef enum {
     SL_LOG_EVT_BLE_UNLOCK          = 0x01, /**< Door unlocked via authenticated Owner BLE. */
     SL_LOG_EVT_PIN_UNLOCK          = 0x02, /**< Door unlocked via valid Offline Time-PIN. */
@@ -179,8 +164,6 @@ typedef struct {
  *
  * @note Serialized explicitly in Little-Endian wire/NVS layout without packed attributes.
  */
-/* cppcheck-suppress misra-c2012-2.3 ; public API type used in Steps 3-5 */
-/* cppcheck-suppress misra-c2012-2.4 ; public API type used in Steps 3-5 */
 typedef struct {
     uint16_t log_id;                              /**< Monotonic sequence number in ring buffer. */
     uint32_t timestamp_utc;                       /**< Event Unix UTC timestamp from DS3231. */
