@@ -248,7 +248,8 @@ void main() {
         0x01,
         0xFF,
         0x02,
-        0x01,
+        0x02,
+        BleOpcode.cmdUnpair,
         BleErrorCode.nonceInvalid,
       ]);
     });

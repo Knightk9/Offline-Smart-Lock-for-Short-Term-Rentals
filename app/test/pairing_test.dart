@@ -538,6 +538,63 @@ void main() {
       },
     );
 
+    test('RESP_ERR uses the firmware layout: 01 FF 02 02 ref code', () {
+      final err = BleRespErr(
+        refOpcode: BleOpcode.cmdProvisionConfirm,
+        code: BleErrorCode.storageFail,
+      );
+      expect(err.toFrame(), [0x01, 0xFF, 0x02, 0x02, 0x02, 0x06]);
+      final parsed = BleRespErr.tryParse(err.toFrame())!;
+      expect(parsed.refOpcode, BleOpcode.cmdProvisionConfirm);
+      expect(parsed.code, BleErrorCode.storageFail);
+      // The old 1-byte SPEC layout and encrypted frames are not parsed.
+      expect(
+        BleRespErr.tryParse(Uint8List.fromList([0x01, 0xFF, 0x02, 0x01, 6])),
+        isNull,
+      );
+      expect(
+        BleRespErr.tryParse(
+          Uint8List.fromList([0x01, 0xFF, 0x03, 0x02, 0x02, 0x06]),
+        ),
+        isNull,
+      );
+    });
+
+    test(
+      'RESP_ERR for another command or in the old layout: fails, no code',
+      () async {
+        for (final reply in [
+          BleRespErr(
+            refOpcode: BleOpcode.cmdUnpair,
+            code: BleErrorCode.storageFail,
+          ).toFrame(),
+          Uint8List.fromList([0x01, 0xFF, 0x02, 0x01, 0x06]),
+        ]) {
+          final secrets = MemorySecretStore();
+          final service = PairingService(
+            transport: _ConfirmSpy(
+              _mockWithFixedSeed(),
+              rewriteReply: (_) => reply,
+            ),
+            credentialStore: CredentialStore(secrets),
+          );
+          await expectLater(
+            service.pairLock(lock: (await service.scanLocks()).first),
+            throwsA(
+              isA<ProvisioningException>()
+                  .having(
+                    (e) => e.failure,
+                    'failure',
+                    ProvisioningFailure.confirmFailed,
+                  )
+                  .having((e) => e.protocolErrorCode, 'code', isNull),
+            ),
+          );
+          expect(await CredentialStore(secrets).load(), isNull);
+        }
+      },
+    );
+
     test('CONFIRM nonce is single-use: a replayed frame is refused', () async {
       Uint8List? sent;
       final mock = _mockWithFixedSeed();
@@ -548,7 +605,14 @@ void main() {
       final lock = (await service.scanLocks()).first;
       await service.pairLock(lock: lock);
       final replay = await mock.provisionConfirm(lock.id, sent!);
-      expect(replay, [0x01, 0xFF, 0x02, 0x01, BleErrorCode.invalidState]);
+      expect(replay, [
+        0x01,
+        0xFF,
+        0x02,
+        0x02,
+        BleOpcode.cmdProvisionConfirm,
+        BleErrorCode.invalidState,
+      ]);
     });
 
     test('maps BleUnavailableTransport to unsupported failure', () async {

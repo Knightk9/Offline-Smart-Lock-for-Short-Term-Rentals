@@ -188,18 +188,13 @@ final class PairingService {
       );
     }
 
-    if (reply.length >= 4 && reply[1] == BleOpcode.respErr) {
-      int? code;
-      if (reply[2] & BleFrameFlag.encrypted == 0) {
-        if (reply.length == 5 && reply[3] == 1) code = reply[4];
-      } else {
-        try {
-          final err = codec.decryptBleFrame(rawFrame: reply, nonce: nonce);
-          if (err.plaintext.length == 1) code = err.plaintext[0];
-        } on BleFrameException {
-          code = null;
-        }
-      }
+    if (BleRespErr.isRespErr(reply)) {
+      // Firmware layout `ref_opcode || err_code`; an error for another
+      // command, or any other layout, still fails but without a code.
+      final err = BleRespErr.tryParse(reply);
+      final code = err != null && err.refOpcode == BleOpcode.cmdProvisionConfirm
+          ? err.code
+          : null;
       throw ProvisioningException(
         ProvisioningFailure.confirmFailed,
         code == null

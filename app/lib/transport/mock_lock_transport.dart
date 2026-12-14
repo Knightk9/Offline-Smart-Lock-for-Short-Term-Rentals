@@ -235,13 +235,9 @@ final class MockLockTransport implements LockTransport {
     return provision;
   }
 
-  static Uint8List _respErr(int code) => Uint8List.fromList([
-    BleFrameCodec.version,
-    BleOpcode.respErr,
-    BleFrameFlag.isResponse,
-    1,
-    code,
-  ]);
+  /// Firmware layout: Mode A, `ref_opcode || err_code`.
+  static Uint8List _respErr(int refOpcode, int code) =>
+      BleRespErr(refOpcode: refOpcode, code: code).toFrame();
 
   /// Like the firmware: verify the frame under the pending `confirm_nonce`,
   /// check `confirm_magic`, commit, and answer with a Mode B `RESP_OK`.
@@ -251,10 +247,10 @@ final class MockLockTransport implements LockTransport {
     if (latency > Duration.zero) await Future<void>.delayed(latency);
     final pending = _pending.remove(lockId);
     if (pending == null || !_bonded.contains(lockId)) {
-      return _respErr(BleErrorCode.invalidState);
+      return _respErr(BleOpcode.cmdProvisionConfirm, BleErrorCode.invalidState);
     }
     final forced = forcedConfirmErrorCode;
-    if (forced != null) return _respErr(forced);
+    if (forced != null) return _respErr(BleOpcode.cmdProvisionConfirm, forced);
     final seed = pending.seed;
     final codec = BleFrameCodec(
       BleKeys.derive(seed.masterSeed, seed.deviceId),
@@ -265,14 +261,14 @@ final class MockLockTransport implements LockTransport {
     try {
       request = codec.decryptBleFrame(rawFrame: frame, nonce: nonce);
     } on BleFrameException catch (e) {
-      return _respErr(e.error.code);
+      return _respErr(BleOpcode.cmdProvisionConfirm, e.error.code);
     }
     final magicOk =
         request.plaintext.length == 4 &&
         ByteData.sublistView(request.plaintext).getUint32(0, Endian.little) ==
             provisionConfirmMagic;
     if (request.opcode != BleOpcode.cmdProvisionConfirm || !magicOk) {
-      return _respErr(BleErrorCode.invalidFrame);
+      return _respErr(BleOpcode.cmdProvisionConfirm, BleErrorCode.invalidFrame);
     }
     pending.device.state = LockAdvertisingState.provisionedNormal;
     _paired = pending.device;
@@ -338,8 +334,12 @@ final class MockLockTransport implements LockTransport {
     if (latency > Duration.zero) await Future<void>.delayed(latency);
     final nonce = _sessionNonce;
     _sessionNonce = null;
-    if (nonce == null) return _respErr(BleErrorCode.nonceInvalid);
-    if (_paired == null) return _respErr(BleErrorCode.invalidState);
+    if (nonce == null) {
+      return _respErr(BleOpcode.cmdUnpair, BleErrorCode.nonceInvalid);
+    }
+    if (_paired == null) {
+      return _respErr(BleOpcode.cmdUnpair, BleErrorCode.invalidState);
+    }
     final codec = BleFrameCodec(
       BleKeys.derive(_activeMasterSeed, _activeDeviceId),
       random: _secureRandom,
@@ -348,14 +348,14 @@ final class MockLockTransport implements LockTransport {
     try {
       request = codec.decryptBleFrame(rawFrame: frame, nonce: nonce);
     } on BleFrameException catch (e) {
-      return _respErr(e.error.code);
+      return _respErr(BleOpcode.cmdUnpair, e.error.code);
     }
     final magicOk =
         request.plaintext.length == 4 &&
         ByteData.sublistView(request.plaintext).getUint32(0, Endian.little) ==
             unpairMagic;
     if (request.opcode != BleOpcode.cmdUnpair || !magicOk) {
-      return _respErr(BleErrorCode.invalidFrame);
+      return _respErr(BleOpcode.cmdUnpair, BleErrorCode.invalidFrame);
     }
     final reply = _respOk(codec, nonce, BleOpcode.cmdUnpair);
     resetPairing();

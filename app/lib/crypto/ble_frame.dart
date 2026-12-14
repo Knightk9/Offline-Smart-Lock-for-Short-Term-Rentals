@@ -206,3 +206,49 @@ final class BleFrameCodec {
     tagSize,
   );
 }
+
+/// `RESP_ERR (0xFF)` exactly as the firmware sends it (`send_resp_err` in
+/// `firmware/components/sl_sec/src/sl_ble_proto.c`): always Mode A, payload
+/// `ref_opcode[1B] || err_code[1B]`, so the whole frame is
+/// `01 FF 02 02 <ref_opcode> <err_code>`. SPEC §3.3 still lists a 1-byte
+/// payload; the team follows the firmware.
+final class BleRespErr {
+  const BleRespErr({required this.refOpcode, required this.code});
+
+  static const opcode = 0xFF;
+  static const payloadSize = 2;
+  static const frameSize = 4 + payloadSize;
+
+  /// The command this error answers.
+  final int refOpcode;
+
+  /// `0x01`..`0x08` (SPEC §3.3).
+  final int code;
+
+  Uint8List toFrame() => Uint8List.fromList([
+    BleFrameCodec.version,
+    opcode,
+    BleFrameFlag.isResponse,
+    payloadSize,
+    refOpcode,
+    code,
+  ]);
+
+  /// True when [frame] claims to be a `RESP_ERR`, whatever its layout.
+  static bool isRespErr(Uint8List frame) =>
+      frame.length >= 2 && frame[1] == opcode;
+
+  /// Parses the firmware layout; anything else (old 1-byte payload,
+  /// encrypted, wrong length) is null.
+  static BleRespErr? tryParse(Uint8List frame) {
+    if (frame.length != frameSize ||
+        frame[0] != BleFrameCodec.version ||
+        frame[1] != opcode ||
+        frame[2] & BleFrameFlag.encrypted != 0 ||
+        frame[2] & BleFrameFlag.isResponse == 0 ||
+        frame[3] != payloadSize) {
+      return null;
+    }
+    return BleRespErr(refOpcode: frame[4], code: frame[5]);
+  }
+}
