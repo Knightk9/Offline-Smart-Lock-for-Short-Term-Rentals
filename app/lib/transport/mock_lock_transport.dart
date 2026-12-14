@@ -1,0 +1,86 @@
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import 'lock_transport.dart';
+
+/// In-memory payloads only. No device connection or BLE authentication.
+final class MockLockTransport implements LockTransport {
+  MockLockTransport({int eventCount = 8}) {
+    RangeError.checkValueInInterval(eventCount, 0, 0x10000, 'eventCount');
+    _oldestLogId = max(0, eventCount - LogPage.capacity);
+    var previous = Uint8List(8);
+    for (var id = 0; id < eventCount; id++) {
+      final record = _sampleRecord(id, previous);
+      previous = record.sublist(12);
+      if (id < _oldestLogId) {
+        _anchor = previous;
+      } else {
+        _records.add(record);
+      }
+    }
+  }
+
+  final _records = <Uint8List>[];
+  late final int _oldestLogId;
+  Uint8List _anchor = Uint8List(8);
+  final _random = Random(42); // Reproducible demo nonces only.
+
+  @override
+  Future<LockHello> hello() async {
+    final payload = Uint8List(26);
+    for (var i = 0; i < 16; i++) {
+      payload[i] = _random.nextInt(256);
+    }
+    payload[16] = 0; // Mock lock state.
+    payload[17] = 1; // RTC trusted.
+    payload.setRange(18, 26, _anchor);
+    return LockHello.fromPayload(payload);
+  }
+
+  @override
+  Future<LogPage> getLogs(int startIdx, int maxCount) async {
+    RangeError.checkValueInInterval(startIdx, 0, _records.length, 'startIdx');
+    RangeError.checkValueInInterval(
+      maxCount,
+      1,
+      LogPage.maxRecords,
+      'maxCount',
+    );
+    final count = min(maxCount, _records.length - startIdx);
+    final payload = Uint8List(LogPage.headerSize + count * LogRecord.size);
+    ByteData.sublistView(payload)
+      ..setUint16(0, _records.length, Endian.little)
+      ..setUint8(2, count)
+      ..setUint16(3, _oldestLogId, Endian.little);
+    for (var i = 0; i < count; i++) {
+      payload.setAll(
+        LogPage.headerSize + i * LogRecord.size,
+        _records[startIdx + i],
+      );
+    }
+    final more = startIdx + count < _records.length;
+    return LogPage.fromPayload(payload, flags: more ? LogPage.hasMoreFlag : 0);
+  }
+
+  // Generate linked fixtures only. The app does not verify the chain yet.
+  static Uint8List _sampleRecord(int id, Uint8List previous) {
+    const events = [0x02, 0x01, 0x04, 0x02, 0x07, 0x03, 0x01, 0x02];
+    final event = events[id % events.length];
+    final record = Uint8List(LogRecord.size);
+    final data = ByteData.sublistView(record)
+      ..setUint16(0, id, Endian.little)
+      ..setUint32(2, 1796800000 + id * 600, Endian.little)
+      ..setUint8(6, event)
+      ..setUint8(7, event == 0x04 ? 1 : 0);
+    if (event == 0x01) {
+      data.setUint16(8, 3854, Endian.little);
+    } else if (event == 0x02 || event == 0x07) {
+      record.setAll(8, [0x21, 0x43, 0x65, 0x87]);
+    }
+    final hash = sha256.convert([...previous, ...record.take(12)]);
+    record.setRange(12, 20, hash.bytes);
+    return record;
+  }
+}
