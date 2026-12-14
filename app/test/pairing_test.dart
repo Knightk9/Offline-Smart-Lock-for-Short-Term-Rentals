@@ -9,7 +9,6 @@ import 'package:smart_lock_owner/crypto/offline_pin.dart';
 import 'package:smart_lock_owner/guests/guest_book.dart';
 import 'package:smart_lock_owner/main.dart';
 import 'package:smart_lock_owner/pairing/pairing_service.dart';
-import 'package:smart_lock_owner/screens/pairing_screen.dart';
 import 'package:smart_lock_owner/security/credential_store.dart';
 import 'package:smart_lock_owner/security/secret_store.dart';
 import 'package:smart_lock_owner/transport/ble_unavailable_transport.dart';
@@ -120,18 +119,26 @@ Future<void> _pairViaUi(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('lock-24:6F:28:A1:B2:C3')));
   await tester.pumpAndSettle();
-  final scrollable = find
-      .descendant(
-        of: find.byType(PairingScreen),
-        matching: find.byType(Scrollable),
-      )
-      .first;
-  final field = find.byKey(const ValueKey('pairing-passkey'));
-  await tester.scrollUntilVisible(field, 100, scrollable: scrollable);
-  await tester.enterText(field, '482915');
   final submit = find.byKey(const ValueKey('pair-submit'));
-  await tester.scrollUntilVisible(submit, 100, scrollable: scrollable);
+  await tester.ensureVisible(submit);
+  await tester.pumpAndSettle();
   await tester.tap(submit);
+  await _answerOsDialog(tester, '482915');
+}
+
+/// Types [code] into the simulated OS pairing dialog (null = cancel).
+Future<void> _answerOsDialog(WidgetTester tester, String? code) async {
+  // The pair button spins while the dialog is open, so don't wait to settle.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+  expect(find.byKey(const ValueKey('os-pairing-dialog')), findsOneWidget);
+  if (code == null) {
+    await tester.tap(find.byKey(const ValueKey('os-pair-cancel')));
+    return;
+  }
+  await tester.enterText(find.byKey(const ValueKey('os-passkey')), code);
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('os-pair-ok')));
 }
 
 Future<void> _issuePinInUi(WidgetTester tester, String guest) async {
@@ -238,7 +245,7 @@ void main() {
 
   group('PairingService + MockLockTransport', () {
     test(
-      'scans, verifies 6-digit passkey, receives seed and persists',
+      'scans, bonds, sends empty PROVISION_INIT, receives seed and persists',
       () async {
         final transport = _mockWithFixedSeed();
         final secrets = MemorySecretStore();
@@ -253,10 +260,8 @@ void main() {
         expect(locks.first.inSetupMode, isTrue);
         expect(locks.last.inSetupMode, isFalse);
 
-        final result = await service.pairLock(
-          lock: locks.first,
-          passkey: '482915',
-        );
+        final result = await service.pairLock(lock: locks.first);
+        expect(transport.isBonded(locks.first.id), isTrue);
         expect(result.deviceId, _fixedDeviceId);
         expect(result.deviceIdHex, '28A1B2C3');
         for (final form in _secretForms(_fixedSeed)) {
@@ -282,34 +287,75 @@ void main() {
       },
     );
 
-    test(
-      'rejects wrong or malformed passkey without saving anything',
-      () async {
-        final transport = _mockWithFixedSeed();
-        final secrets = MemorySecretStore();
-        final store = CredentialStore(secrets);
-        final service = PairingService(
-          transport: transport,
-          credentialStore: store,
-        );
-        final lock = (await service.scanLocks()).first;
+    test('a wrong passkey in the OS dialog fails bonding; nothing is sent '
+        'or saved', () async {
+      final transport = _mockWithFixedSeed();
+      final store = CredentialStore(MemorySecretStore());
+      final service = PairingService(
+        transport: transport,
+        credentialStore: store,
+      );
+      final lock = (await service.scanLocks()).first;
+      final prompts = <String>[];
+      transport.bondingPrompt = (name) async {
+        prompts.add(name);
+        return '111111';
+      };
 
-        for (final bad in ['', '12345', '1234567', 'abcdef', '000000']) {
-          await expectLater(
-            service.pairLock(lock: lock, passkey: bad),
-            throwsA(
-              isA<ProvisioningException>().having(
-                (e) => e.failure,
-                'failure',
-                ProvisioningFailure.invalidPasskey,
-              ),
-            ),
-            reason: 'passkey "$bad"',
-          );
-        }
-        expect(await store.load(), isNull);
-      },
-    );
+      await expectLater(
+        service.pairLock(lock: lock),
+        throwsA(
+          isA<ProvisioningException>().having(
+            (e) => e.failure,
+            'failure',
+            ProvisioningFailure.bondingFailed,
+          ),
+        ),
+      );
+      expect(prompts, ['SmartLock-B2C3']);
+      expect(transport.isBonded(lock.id), isFalse);
+      expect(await store.load(), isNull);
+      expect((await transport.scanLocks()).first.inSetupMode, isTrue);
+    });
+
+    test('cancelling the OS dialog reports bondingCancelled', () async {
+      final transport = _mockWithFixedSeed()..bondingPrompt = (_) async => null;
+      final store = CredentialStore(MemorySecretStore());
+      final service = PairingService(
+        transport: transport,
+        credentialStore: store,
+      );
+      final lock = (await service.scanLocks()).first;
+      await expectLater(
+        service.pairLock(lock: lock),
+        throwsA(
+          isA<ProvisioningException>().having(
+            (e) => e.failure,
+            'failure',
+            ProvisioningFailure.bondingCancelled,
+          ),
+        ),
+      );
+      expect(await store.load(), isNull);
+    });
+
+    test('PROVISION_INIT carries no passkey and needs a bonded link', () async {
+      final transport = _mockWithFixedSeed();
+      const lockId = '24:6F:28:A1:B2:C3';
+      await expectLater(
+        transport.provisionInit(lockId),
+        throwsA(
+          isA<ProvisioningException>().having(
+            (e) => e.failure,
+            'failure',
+            ProvisioningFailure.notBonded,
+          ),
+        ),
+      );
+      await transport.bond(lockId);
+      final seed = await transport.provisionInit(lockId);
+      expect(seed.deviceId, _fixedDeviceId);
+    });
 
     test(
       'rejects lock not in SETUP mode with ERR_INVALID_STATE (0x05)',
@@ -323,7 +369,7 @@ void main() {
         final alreadyPaired = (await service.scanLocks()).last;
 
         await expectLater(
-          service.pairLock(lock: alreadyPaired, passkey: '193847'),
+          service.pairLock(lock: alreadyPaired),
           throwsA(
             isA<ProvisioningException>()
                 .having(
@@ -351,7 +397,7 @@ void main() {
       final lock = (await service.scanLocks()).first;
 
       await expectLater(
-        service.pairLock(lock: lock, passkey: '482915'),
+        service.pairLock(lock: lock),
         throwsA(
           isA<ProvisioningException>().having(
             (e) => e.failure,
@@ -384,7 +430,8 @@ void main() {
 
   group('PairingScreen widget flow', () {
     testWidgets(
-      'scan, fail on wrong passkey, succeed on OLED passkey, save seed, update app',
+      'scan, wrong passkey in OS dialog fails, OLED passkey succeeds, save '
+      'seed, update app',
       (tester) async {
         tester.view.physicalSize = const Size(360, 900);
         tester.view.devicePixelRatio = 1;
@@ -414,7 +461,7 @@ void main() {
         // Tapping an already-provisioned lock refuses selection.
         await tester.tap(find.byKey(const ValueKey('lock-24:6F:28:DE:AD:02')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('pairing-passkey')), findsNothing);
+        expect(find.byKey(const ValueKey('pair-submit')), findsNothing);
 
         // Select the SETUP-mode lock.
         await tester.tap(find.byKey(const ValueKey('lock-24:6F:28:A1:B2:C3')));
@@ -423,28 +470,22 @@ void main() {
         expect(find.textContaining('482 915'), findsOneWidget);
 
         Future<void> submitPasskey(String code) async {
-          final scrollable = find
-              .descendant(
-                of: find.byType(PairingScreen),
-                matching: find.byType(Scrollable),
-              )
-              .first;
-          final field = find.byKey(const ValueKey('pairing-passkey'));
-          await tester.scrollUntilVisible(field, 100, scrollable: scrollable);
-          await tester.enterText(field, code);
           final submit = find.byKey(const ValueKey('pair-submit'));
-          await tester.scrollUntilVisible(submit, 100, scrollable: scrollable);
+          await tester.ensureVisible(submit);
+          await tester.pumpAndSettle();
           await tester.tap(submit);
+          await _answerOsDialog(tester, code);
           await tester.pumpAndSettle();
         }
+
+        // The app itself has no passkey field: only the OS dialog asks.
+        expect(find.byType(TextField), findsNothing);
 
         // Enter wrong 6-digit passkey -> failure banner, nothing saved.
         await submitPasskey('111111');
         expect(find.text('Ghép đôi thất bại'), findsOneWidget);
-        expect(
-          find.textContaining('Sai passkey 6 số'),
-          findsAtLeastNWidgets(1),
-        );
+        expect(find.textContaining('sai passkey'), findsAtLeastNWidgets(1));
+        expect(transport.isBonded('24:6F:28:A1:B2:C3'), isFalse);
         expect(await CredentialStore(secrets).load(), isNull);
         expect(find.text('Mô phỏng'), findsOneWidget);
 
@@ -526,18 +567,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('lock-24:6F:28:A1:B2:C3')));
       await tester.pumpAndSettle();
-      final scrollable = find
-          .descendant(
-            of: find.byType(PairingScreen),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      final field = find.byKey(const ValueKey('pairing-passkey'));
-      await tester.scrollUntilVisible(field, 100, scrollable: scrollable);
-      await tester.enterText(field, '482915');
       final submit = find.byKey(const ValueKey('pair-submit'));
-      await tester.scrollUntilVisible(submit, 100, scrollable: scrollable);
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
       await tester.tap(submit);
+      await _answerOsDialog(tester, '482915');
       await tester.pumpAndSettle();
 
       expect(find.text('Ghép đôi thất bại'), findsOneWidget);

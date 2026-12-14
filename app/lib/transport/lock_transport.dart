@@ -92,8 +92,14 @@ final class ProvisionSeed {
 
 /// Failure category during BLE lock discovery or provisioning.
 enum ProvisioningFailure {
-  /// Passkey is malformed or does not match the 6-digit OLED passkey.
-  invalidPasskey,
+  /// OS bonding failed (usually a wrong OLED passkey in the system dialog).
+  bondingFailed,
+
+  /// The user dismissed the system pairing dialog.
+  bondingCancelled,
+
+  /// A command needing an `ENC_MITM` link was sent before bonding.
+  notBonded,
 
   /// Lock is not in `SETUP` state (`RESP_ERR 0x05 ERR_INVALID_STATE`).
   invalidState,
@@ -139,13 +145,16 @@ abstract interface class LockTransport {
   /// Scans nearby locks advertising the Smart Lock GATT service (SPEC §3.1).
   Future<List<DiscoveredLock>> scanLocks();
 
-  /// Completes BLE LE SC 6-digit OLED passkey pairing, sends
-  /// `CMD_PROVISION_INIT (0x01)` (empty Mode A payload), and returns the parsed
-  /// 52-byte `RESP_PROVISION_SEED (0x81)` payload (SPEC §3.3).
-  Future<ProvisionSeed> provisionInit({
-    required String lockId,
-    required String passkey,
-  });
+  /// OS-level BLE bonding (SPEC §3.1: LE SC + 6-digit passkey on the lock's
+  /// OLED + `ENC_MITM`). The passkey is typed into the operating system's
+  /// pairing dialog, never into this app. Throws [ProvisioningException]
+  /// ([ProvisioningFailure.bondingFailed] / `bondingCancelled`).
+  Future<void> bond(String lockId);
+
+  /// Sends `CMD_PROVISION_INIT (0x01)` with an empty Mode A payload over the
+  /// bonded link and returns the 52-byte `RESP_PROVISION_SEED (0x81)`
+  /// (SPEC §3.3). Requires [bond] first and the lock in `SETUP` state.
+  Future<ProvisionSeed> provisionInit(String lockId);
 }
 
 /// RESP_NONCE, including the hash preceding the oldest available log.

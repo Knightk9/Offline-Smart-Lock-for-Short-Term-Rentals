@@ -19,8 +19,8 @@ final class BleUnavailableTransport implements LockTransport {
   Future<List<DiscoveredLock>> scanLocks() async => _fail();
 
   @override
-  Future<ProvisionSeed> provisionInit({
-    required String lockId,
-    required String passkey,
-  }) async => _fail();
+  Future<void> bond(String lockId) async => _fail();
+
+  @override
+  Future<ProvisionSeed> provisionInit(String lockId) async => _fail();
 }

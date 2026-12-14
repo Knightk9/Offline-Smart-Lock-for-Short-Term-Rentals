@@ -6,8 +6,9 @@ import '../security/credential_store.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
 
-/// Owner pairing flow: scan nearby locks, enter the 6-digit passkey shown on
-/// the lock's OLED, receive `RESP_PROVISION_SEED`, save the seed in secure
+/// Owner pairing flow: scan nearby locks, bond through the operating
+/// system's pairing dialog (the 6-digit OLED passkey is typed there, never in
+/// this screen), receive `RESP_PROVISION_SEED`, save the seed in secure
 /// storage, and report success or failure.
 class PairingScreen extends StatefulWidget {
   const PairingScreen({
@@ -33,7 +34,6 @@ class PairingScreen extends StatefulWidget {
 }
 
 class _PairingScreenState extends State<PairingScreen> {
-  final _passkey = TextEditingController();
   final _scroll = ScrollController();
 
   List<DiscoveredLock>? _locks;
@@ -41,7 +41,6 @@ class _PairingScreenState extends State<PairingScreen> {
   PairingResult? _result;
   String? _errorTitle;
   String? _error;
-  String? _passkeyError;
   bool _scanning = false;
   bool _pairing = false;
 
@@ -56,10 +55,49 @@ class _PairingScreenState extends State<PairingScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _attachMockPrompt(widget.transport);
+  }
+
+  @override
+  void didUpdateWidget(PairingScreen old) {
+    super.didUpdateWidget(old);
+    if (old.transport != widget.transport) {
+      _detachMockPrompt(old.transport);
+      _attachMockPrompt(widget.transport);
+    }
+  }
+
+  @override
   void dispose() {
-    _passkey.dispose();
+    _detachMockPrompt(widget.transport);
     _scroll.dispose();
     super.dispose();
+  }
+
+  // The mock lock has no OS behind it, so this screen plays the system
+  // pairing dialog. A real transport gets the dialog from Android/iOS.
+  void _attachMockPrompt(LockTransport transport) {
+    if (transport is MockLockTransport) {
+      transport.bondingPrompt = _showMockSystemPairingDialog;
+    }
+  }
+
+  void _detachMockPrompt(LockTransport transport) {
+    if (transport is MockLockTransport &&
+        transport.bondingPrompt == _showMockSystemPairingDialog) {
+      transport.bondingPrompt = null;
+    }
+  }
+
+  Future<String?> _showMockSystemPairingDialog(String lockName) {
+    if (!mounted) return Future.value();
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _MockSystemPairingDialog(lockName: lockName),
+    );
   }
 
   void _scrollToBanner() {
@@ -112,8 +150,6 @@ class _PairingScreenState extends State<PairingScreen> {
     }
     setState(() {
       _selected = lock;
-      _passkey.clear();
-      _passkeyError = null;
       _error = null;
       _errorTitle = null;
     });
@@ -122,23 +158,13 @@ class _PairingScreenState extends State<PairingScreen> {
   Future<void> _pair() async {
     final lock = _selected;
     if (lock == null || _pairing || _scanning) return;
-    final code = _passkey.text.trim();
-    if (!PairingService.isValidPasskeyFormat(code)) {
-      setState(() {
-        _passkeyError = 'Nhập đủ 6 chữ số hiển thị trên màn hình OLED';
-        _errorTitle = 'Ghép đôi thất bại';
-        _error = 'Passkey phải gồm đúng 6 chữ số hiển thị trên màn hình OLED.';
-      });
-      return;
-    }
     setState(() {
       _pairing = true;
-      _passkeyError = null;
       _error = null;
       _errorTitle = null;
     });
     try {
-      final result = await _service.pairLock(lock: lock, passkey: code);
+      final result = await _service.pairLock(lock: lock);
       if (!mounted) return;
       final updatedLocks = _locks
           ?.map(
@@ -157,7 +183,6 @@ class _PairingScreenState extends State<PairingScreen> {
         _result = result;
         _selected = null;
         _locks = updatedLocks;
-        _passkey.clear();
       });
       widget.onPaired?.call(result);
       _scrollToBanner();
@@ -168,9 +193,6 @@ class _PairingScreenState extends State<PairingScreen> {
         _pairing = false;
         _errorTitle = 'Ghép đôi thất bại';
         _error = e.message;
-        _passkeyError = e.failure == ProvisioningFailure.invalidPasskey
-            ? e.message
-            : null;
       });
       _scrollToBanner();
       _toast(e.message, error: true);
@@ -255,9 +277,7 @@ class _PairingScreenState extends State<PairingScreen> {
                 const SizedBox(height: 16),
                 if (locks == null)
                   Text(
-                    _scanning
-                        ? 'Đang quét khóa thông minh gần đây…'
-                        : 'Nhấn "Quét khóa" để tìm khóa đang ở chế độ thiết lập (SETUP).',
+                    _scanning ? 'Đang quét khóa thông minh gần đây…' : 'Nhấn "Quét khóa" để tìm khóa đang ở chế độ thiết lập (SETUP).',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -303,15 +323,15 @@ class _PairingScreenState extends State<PairingScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '2. Nhập passkey 6 số trên OLED',
+                    '2. Ghép đôi Bluetooth',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Xem mã 6 chữ số đang hiển thị trên màn hình OLED của '
-                    '${selected.name} rồi nhập bên dưới.',
+                    'Nhấn "Ghép đôi". Hệ điều hành sẽ hỏi mã 6 chữ số đang '
+                    'hiển thị trên màn hình OLED của ${selected.name}.',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -349,37 +369,6 @@ class _PairingScreenState extends State<PairingScreen> {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  TextField(
-                    key: const ValueKey('pairing-passkey'),
-                    controller: _passkey,
-                    enabled: !_pairing,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    textInputAction: TextInputAction.done,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 4,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                    decoration: InputDecoration(
-                      labelText: 'Passkey 6 chữ số',
-                      hintText: '000000',
-                      counterText: '',
-                      errorText: _passkeyError,
-                      prefixIcon: Icon(
-                        Icons.pin_outlined,
-                        color: colors.primary,
-                      ),
-                    ),
-                    onChanged: (_) {
-                      if (_passkeyError != null) {
-                        setState(() => _passkeyError = null);
-                      }
-                    },
-                    onSubmitted: (_) => _pair(),
-                  ),
-                  const SizedBox(height: 16),
                   FilledButton.icon(
                     key: const ValueKey('pair-submit'),
                     onPressed: _pairing ? null : _pair,
@@ -390,9 +379,7 @@ class _PairingScreenState extends State<PairingScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.link_rounded),
-                    label: Text(
-                      _pairing ? 'Đang ghép đôi…' : 'Ghép đôi và lưu khóa',
-                    ),
+                    label: Text(_pairing ? 'Đang ghép đôi…' : 'Ghép đôi'),
                   ),
                 ],
               ),
@@ -414,6 +401,93 @@ class _PairingScreenState extends State<PairingScreen> {
 
   static String _groupPasskey(String code) =>
       code.length == 6 ? '${code.substring(0, 3)} ${code.substring(3)}' : code;
+}
+
+/// Mock-only stand-in for the Android/iOS Bluetooth pairing request. Returns
+/// the typed passkey, or null when cancelled.
+class _MockSystemPairingDialog extends StatefulWidget {
+  const _MockSystemPairingDialog({required this.lockName});
+
+  final String lockName;
+
+  @override
+  State<_MockSystemPairingDialog> createState() =>
+      _MockSystemPairingDialogState();
+}
+
+class _MockSystemPairingDialogState extends State<_MockSystemPairingDialog> {
+  final _code = TextEditingController();
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  bool get _complete => _code.text.length == 6;
+
+  void _submit() {
+    if (_complete) Navigator.of(context).pop(_code.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return AlertDialog(
+      key: const ValueKey('os-pairing-dialog'),
+      icon: const Icon(Icons.bluetooth_rounded),
+      title: const Text('Yêu cầu ghép đôi Bluetooth'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Hộp thoại hệ thống (giả lập)',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '"${widget.lockName}" muốn ghép đôi. Nhập mã hiển thị trên '
+            'thiết bị.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const ValueKey('os-passkey'),
+            controller: _code,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(
+              labelText: 'Mã ghép đôi',
+              counterText: '',
+            ),
+            style: const TextStyle(
+              letterSpacing: 4,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('os-pair-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Huỷ'),
+        ),
+        FilledButton(
+          key: const ValueKey('os-pair-ok'),
+          onPressed: _complete ? _submit : null,
+          child: const Text('Ghép đôi'),
+        ),
+      ],
+    );
+  }
 }
 
 class _StatusBanner extends StatelessWidget {
@@ -486,9 +560,8 @@ class _StatusBanner extends StatelessWidget {
           color: bg,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: errorMessage != null ||
-                    result != null ||
-                    pairedDeviceId != null
+            color:
+                errorMessage != null || result != null || pairedDeviceId != null
                 ? accent.withValues(alpha: 0.3)
                 : colors.outlineVariant,
           ),

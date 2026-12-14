@@ -40,6 +40,11 @@ final class MockLockDevice {
       DiscoveredLock(id: id, name: name, state: state, rssi: rssi);
 }
 
+/// Stands in for the operating system's BLE pairing dialog: shows that
+/// [lockName] wants to pair and returns the passkey the user typed, or null
+/// if the user cancelled.
+typedef MockBondingPrompt = Future<String?> Function(String lockName);
+
 /// In-memory payloads only. No device connection or BLE authentication.
 final class MockLockTransport implements LockTransport {
   /// Demo provisioning data (SPEC §2.1). Public on purpose: mock only.
@@ -77,6 +82,7 @@ final class MockLockTransport implements LockTransport {
     List<MockLockDevice>? scanDevices,
     this.failScan = false,
     this.forcedProvisionErrorCode,
+    this.bondingPrompt,
     Random? secureRandom,
   }) : _devices = scanDevices ?? _defaultDevices(),
        _secureRandom = secureRandom ?? Random.secure() {
@@ -101,6 +107,11 @@ final class MockLockTransport implements LockTransport {
   final Random _secureRandom;
   bool failScan;
   int? forcedProvisionErrorCode;
+
+  /// The simulated OS pairing dialog used by [bond]. When null the "user"
+  /// types the passkey shown on the lock's OLED, so non-UI callers can pair.
+  MockBondingPrompt? bondingPrompt;
+  final _bonded = <String>{};
   Uint8List _activeMasterSeed = demoMasterSeed;
   int _activeDeviceId = demoDeviceId;
 
@@ -144,29 +155,55 @@ final class MockLockTransport implements LockTransport {
     return List.unmodifiable(_devices.map((d) => d.toDiscovered()));
   }
 
+  MockLockDevice _device(String lockId) {
+    for (final candidate in _devices) {
+      if (candidate.id == lockId) return candidate;
+    }
+    throw const ProvisioningException(
+      ProvisioningFailure.lockNotFound,
+      'Không tìm thấy khóa đã chọn. Hãy quét lại.',
+    );
+  }
+
+  /// Mock-only helper: whether the app currently holds a bond with [lockId].
+  bool isBonded(String lockId) => _bonded.contains(lockId);
+
+  /// Simulates LE SC passkey-entry bonding: the lock shows its passkey on
+  /// the OLED and the "OS" asks the user for it through [bondingPrompt].
+  /// The passkey never passes through [provisionInit].
   @override
-  Future<ProvisionSeed> provisionInit({
-    required String lockId,
-    required String passkey,
-  }) async {
-    if (latency > Duration.zero) await Future<void>.delayed(latency);
-    if (!RegExp(r'^[0-9]{6}$').hasMatch(passkey)) {
+  Future<void> bond(String lockId) async {
+    final device = _device(lockId);
+    final prompt = bondingPrompt;
+    final typed = prompt == null
+        ? device.oledPasskey
+        : await prompt(device.name);
+    if (typed == null) {
       throw const ProvisioningException(
-        ProvisioningFailure.invalidPasskey,
-        'Passkey phải gồm đúng 6 chữ số hiển thị trên màn hình OLED.',
+        ProvisioningFailure.bondingCancelled,
+        'Đã huỷ ghép đôi Bluetooth.',
       );
     }
-    MockLockDevice? device;
-    for (final candidate in _devices) {
-      if (candidate.id == lockId) {
-        device = candidate;
-        break;
-      }
-    }
-    if (device == null) {
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    if (typed.trim() != device.oledPasskey) {
+      _bonded.remove(lockId);
       throw const ProvisioningException(
-        ProvisioningFailure.lockNotFound,
-        'Không tìm thấy khóa đã chọn. Hãy quét lại.',
+        ProvisioningFailure.bondingFailed,
+        'Ghép đôi Bluetooth thất bại: sai passkey 6 số trên màn hình OLED.',
+      );
+    }
+    _bonded.add(lockId);
+  }
+
+  @override
+  Future<ProvisionSeed> provisionInit(String lockId) async {
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    final device = _device(lockId);
+    if (!_bonded.contains(lockId)) {
+      // A real lock rejects the ENC_MITM characteristic on an unbonded link.
+      throw const ProvisioningException(
+        ProvisioningFailure.notBonded,
+        'Chưa ghép đôi Bluetooth với khóa.',
       );
     }
     if (device.state != LockAdvertisingState.unprovisionedSetup) {
@@ -174,12 +211,6 @@ final class MockLockTransport implements LockTransport {
         ProvisioningFailure.invalidState,
         'Khóa không ở chế độ thiết lập (SETUP).',
         protocolErrorCode: BleErrorCode.invalidState,
-      );
-    }
-    if (passkey != device.oledPasskey) {
-      throw const ProvisioningException(
-        ProvisioningFailure.invalidPasskey,
-        'Sai passkey 6 số trên màn hình OLED.',
       );
     }
     final forcedError = forcedProvisionErrorCode;

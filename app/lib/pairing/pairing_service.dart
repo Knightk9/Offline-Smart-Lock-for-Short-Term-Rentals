@@ -22,8 +22,9 @@ final class PairingResult {
       'PairingResult(lockName: $lockName, deviceId: 0x$deviceIdHex)';
 }
 
-/// Runs the owner pairing workflow: scan locks, verify the 6-digit OLED
-/// passkey, exchange `CMD_PROVISION_INIT` -> `RESP_PROVISION_SEED`, and persist
+/// Runs the owner pairing workflow: scan locks, bond at the OS level (the
+/// 6-digit OLED passkey goes into the system pairing dialog, never into this
+/// app), exchange `CMD_PROVISION_INIT` -> `RESP_PROVISION_SEED`, and persist
 /// `master_seed` + `device_id` in secure storage.
 final class PairingService {
   const PairingService({
@@ -33,11 +34,6 @@ final class PairingService {
 
   final LockTransport transport;
   final CredentialStore credentialStore;
-
-  static final _passkeyPattern = RegExp(r'^[0-9]{6}$');
-
-  static bool isValidPasskeyFormat(String passkey) =>
-      _passkeyPattern.hasMatch(passkey);
 
   /// Discovers nearby Smart Lock devices (SPEC §3.1).
   Future<List<DiscoveredLock>> scanLocks() async {
@@ -58,24 +54,29 @@ final class PairingService {
     }
   }
 
-  /// Authenticates with the 6-digit OLED [passkey], requests
-  /// `RESP_PROVISION_SEED` via `CMD_PROVISION_INIT`, and saves the received
+  /// Bonds with [lock] (OS passkey dialog), requests `RESP_PROVISION_SEED`
+  /// via an empty `CMD_PROVISION_INIT`, and saves the received
   /// `master_seed` + `device_id` into [credentialStore].
-  Future<PairingResult> pairLock({
-    required DiscoveredLock lock,
-    required String passkey,
-  }) async {
-    final trimmed = passkey.trim();
-    if (!isValidPasskeyFormat(trimmed)) {
+  Future<PairingResult> pairLock({required DiscoveredLock lock}) async {
+    try {
+      await transport.bond(lock.id);
+    } on ProvisioningException {
+      rethrow;
+    } on UnsupportedError {
       throw const ProvisioningException(
-        ProvisioningFailure.invalidPasskey,
-        'Passkey phải gồm đúng 6 chữ số hiển thị trên màn hình OLED.',
+        ProvisioningFailure.unsupported,
+        'Chức năng ghép đôi BLE chưa khả dụng trên kết nối hiện tại.',
+      );
+    } on Object {
+      throw const ProvisioningException(
+        ProvisioningFailure.bondingFailed,
+        'Ghép đôi Bluetooth thất bại. Vui lòng thử lại.',
       );
     }
 
     final ProvisionSeed seed;
     try {
-      seed = await transport.provisionInit(lockId: lock.id, passkey: trimmed);
+      seed = await transport.provisionInit(lock.id);
     } on ProvisioningException {
       rethrow;
     } on UnsupportedError {

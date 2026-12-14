@@ -29,10 +29,11 @@ final class _SpyTransport implements LockTransport {
   Future<List<DiscoveredLock>> scanLocks() => inner.scanLocks();
 
   @override
-  Future<ProvisionSeed> provisionInit({
-    required String lockId,
-    required String passkey,
-  }) => inner.provisionInit(lockId: lockId, passkey: passkey);
+  Future<void> bond(String lockId) => inner.bond(lockId);
+
+  @override
+  Future<ProvisionSeed> provisionInit(String lockId) =>
+      inner.provisionInit(lockId);
 }
 
 Future<void> _openLogs(WidgetTester tester, LockTransport transport) async {
