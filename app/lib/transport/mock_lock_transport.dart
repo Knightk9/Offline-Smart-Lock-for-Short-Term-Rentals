@@ -292,17 +292,24 @@ final class MockLockTransport implements LockTransport {
     return _respOk(codec, nonce, BleOpcode.cmdProvisionConfirm);
   }
 
-  static Uint8List _respOk(BleFrameCodec codec, Uint8List nonce, int ack) {
+  /// Mock battery reading reported in `RESP_OK`.
+  int batteryMv = 3900;
+
+  /// Mock bolt state (`0` locked, `1` unlocked) reported in `RESP_OK`.
+  int lockState = 0;
+
+  /// The mock RTC: host time plus the offset set by `CMD_SYNC_TIME`.
+  Duration _clockSkew = Duration.zero;
+  int get clockUtc =>
+      DateTime.now().add(_clockSkew).millisecondsSinceEpoch ~/ 1000;
+
+  Uint8List _respOk(BleFrameCodec codec, Uint8List nonce, int ack) {
     final ok = Uint8List(8);
     ByteData.sublistView(ok)
       ..setUint8(0, ack) // ack_opcode
-      ..setUint8(1, 0) // lock_state
-      ..setUint16(2, 3900, Endian.little) // batt_mv
-      ..setUint32(
-        4,
-        DateTime.now().millisecondsSinceEpoch ~/ 1000,
-        Endian.little,
-      );
+      ..setUint8(1, lockState)
+      ..setUint16(2, batteryMv, Endian.little)
+      ..setUint32(4, clockUtc, Endian.little);
     return codec.encryptBleFrame(
       opcode: BleOpcode.respOk,
       flags: BleFrameFlag.isResponse,
@@ -462,6 +469,20 @@ final class MockLockTransport implements LockTransport {
           nonce: nonce,
           plaintext: _logsPayload(start, count),
         );
+      case BleOpcode.cmdSyncTime:
+        // Firmware: unix_utc u32LE || tz_offset_min i16LE, range-checked.
+        if (pt.length != 6) return _respErr(opcode, BleErrorCode.invalidFrame);
+        final data = ByteData.sublistView(pt);
+        final utc = data.getUint32(0, Endian.little);
+        final tz = data.getInt16(4, Endian.little);
+        if (utc < 1767225600 || tz < -720 || tz > 840) {
+          return _respErr(opcode, BleErrorCode.invalidFrame);
+        }
+        _clockSkew = Duration(
+          milliseconds: utc * 1000 - DateTime.now().millisecondsSinceEpoch,
+        );
+        _rtcTrusted = true;
+        return _respOk(codec, nonce, BleOpcode.cmdSyncTime);
       default:
         return _respErr(opcode, BleErrorCode.invalidFrame);
     }

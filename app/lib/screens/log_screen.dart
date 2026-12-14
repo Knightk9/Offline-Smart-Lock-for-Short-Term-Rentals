@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../crypto/ble_frame.dart';
 import '../guests/guest_book.dart';
+import '../lock/lock_client.dart';
 import '../logs/log_events.dart';
 import '../logs/log_sync.dart';
 import '../transport/lock_transport.dart';
@@ -37,6 +38,10 @@ class _LogScreenState extends State<LogScreen> {
   bool _syncing = true;
   bool _failed = false;
 
+  /// Last `RESP_OK` from `CMD_SYNC_TIME`: battery, bolt state, lock clock.
+  LockStatus? _lockStatus;
+  bool _syncingTime = false;
+
   @override
   void initState() {
     super.initState();
@@ -58,6 +63,7 @@ class _LogScreenState extends State<LogScreen> {
       _failed = false;
       _syncing = true;
       _start = 0;
+      _lockStatus = null;
       _run(announce: false);
     }
   }
@@ -86,7 +92,8 @@ class _LogScreenState extends State<LogScreen> {
 
   /// User-triggered sync: ignored while one is already running.
   void _sync({bool announce = true}) {
-    if (_syncing) return;
+    // One BLE session at a time: the lock keeps a single HELLO nonce.
+    if (_syncing || _syncingTime) return;
     setState(() => _syncing = true);
     _run(announce: announce);
   }
@@ -138,6 +145,34 @@ class _LogScreenState extends State<LogScreen> {
           error: true,
         );
       }
+    }
+  }
+
+  /// Sends `CMD_SYNC_TIME` with the phone's time, shows the lock's status
+  /// from `RESP_OK`, then re-reads the log so `rtc_trusted` is current.
+  Future<void> _syncTime() async {
+    if (_syncing || _syncingTime) return;
+    final transport = widget.transport;
+    final keys = widget.keys;
+    setState(() => _syncingTime = true);
+    try {
+      final status = await LockClient(transport, keys).syncTime(widget.clock());
+      if (!mounted || transport != widget.transport || keys != widget.keys) {
+        return;
+      }
+      setState(() {
+        _lockStatus = status;
+        _syncingTime = false;
+      });
+      _toast('Đã đồng bộ giờ cho khóa.');
+      _sync(announce: false);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _syncingTime = false);
+      _toast(
+        'Không đồng bộ được giờ. Hãy đứng gần khóa rồi thử lại.',
+        error: true,
+      );
     }
   }
 
@@ -245,7 +280,7 @@ class _LogScreenState extends State<LogScreen> {
                   IconButton.filledTonal(
                     key: const ValueKey('sync'),
                     tooltip: 'Cập nhật',
-                    onPressed: _syncing ? null : _sync,
+                    onPressed: _syncing || _syncingTime ? null : _sync,
                     style: IconButton.styleFrom(
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
@@ -356,6 +391,12 @@ class _LogScreenState extends State<LogScreen> {
                     ],
                   ),
                 ),
+              const SizedBox(height: 16),
+              _LockStatusCard(
+                status: _lockStatus,
+                busy: _syncingTime,
+                onSyncTime: _syncing || _syncingTime ? null : _syncTime,
+              ),
               const SizedBox(height: 16),
               TechnicalDetailsCard(
                 tileKey: const ValueKey('log-tech-details'),
@@ -536,6 +577,120 @@ class _DemoControls extends StatelessWidget {
           label: const Text('Thử tháo pin đồng hồ'),
         ),
       ],
+    );
+  }
+}
+
+/// Battery, bolt state and lock clock from the last `RESP_OK`, with the
+/// "Đồng bộ giờ" button that fetches them (`CMD_SYNC_TIME`).
+class _LockStatusCard extends StatelessWidget {
+  const _LockStatusCard({
+    required this.status,
+    required this.busy,
+    required this.onSyncTime,
+  });
+  final LockStatus? status;
+  final bool busy;
+  final VoidCallback? onSyncTime;
+
+  static String _volts(int mv) =>
+      '${(mv / 1000).toStringAsFixed(2).replaceAll('.', ',')} V';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final s = status;
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+    Widget row(IconData icon, String label, String value, String key) =>
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: colors.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Text('$label: ', style: muted),
+              Expanded(
+                child: Text(
+                  value,
+                  key: ValueKey(key),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+    return Card(
+      key: const ValueKey('lock-status'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Tình trạng khóa',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (s == null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Bấm "Đồng bộ giờ" để chỉnh giờ cho khóa và xem pin.',
+                  style: muted,
+                ),
+              )
+            else ...[
+              row(
+                s.lockState == LockStatus.unlocked
+                    ? Icons.lock_open_rounded
+                    : Icons.lock_rounded,
+                'Trạng thái',
+                switch (s.lockState) {
+                  LockStatus.locked => 'Đang khóa',
+                  LockStatus.unlocked => 'Đang mở',
+                  _ => 'Không rõ',
+                },
+                'lock-state',
+              ),
+              row(
+                Icons.battery_std_rounded,
+                'Pin',
+                _volts(s.batteryMv),
+                'lock-battery',
+              ),
+              row(
+                Icons.schedule_rounded,
+                'Giờ trên khóa',
+                _LogTile._formatLocal(
+                  DateTime.fromMillisecondsSinceEpoch(
+                    s.unixUtc * 1000,
+                    isUtc: true,
+                  ),
+                ),
+                'lock-clock',
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.tonalIcon(
+              key: const ValueKey('sync-time'),
+              onPressed: onSyncTime,
+              icon: busy
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.update_rounded),
+              label: const Text('Đồng bộ giờ'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

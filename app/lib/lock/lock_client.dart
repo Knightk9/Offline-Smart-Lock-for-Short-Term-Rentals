@@ -51,6 +51,10 @@ final class LockStatus {
     );
   }
 
+  /// Bolt state from the firmware (`sl_ble_proto.h`).
+  static const locked = 0x00;
+  static const unlocked = 0x01;
+
   final int ackOpcode;
   final int lockState;
   final int batteryMv;
@@ -108,6 +112,33 @@ final class LockClient {
     }
     return LockReply(hello, frame);
   }
+
+  /// `CMD_SYNC_TIME (0x21)` payload as the firmware and vector_03 use it:
+  /// `unix_utc u32LE || tz_offset_min i16LE` (6 bytes). SPEC §3.3 still
+  /// lists only `unix_utc`; the team follows the firmware. The firmware
+  /// refuses times before 2026-01-01 and offsets outside -720..+840 min.
+  static Uint8List syncTimePayload(int unixUtc, int tzOffsetMin) {
+    if (unixUtc < minValidUtc || unixUtc > 0xFFFFFFFF) {
+      throw RangeError.value(unixUtc, 'unixUtc');
+    }
+    RangeError.checkValueInInterval(tzOffsetMin, -720, 840, 'tzOffsetMin');
+    return Uint8List(6)
+      ..buffer.asByteData().setUint32(0, unixUtc, Endian.little)
+      ..buffer.asByteData().setInt16(4, tzOffsetMin, Endian.little);
+  }
+
+  /// `SL_RTC_MIN_VALID_UTC`: 2026-01-01T00:00:00Z.
+  static const minValidUtc = 1767225600;
+
+  /// Sets the lock's clock to [now] (and its time zone offset); the lock
+  /// trusts its RTC again and answers with its status.
+  Future<LockStatus> syncTime(DateTime now) => sendForOk(
+    BleOpcode.cmdSyncTime,
+    syncTimePayload(
+      now.millisecondsSinceEpoch ~/ 1000,
+      now.timeZoneOffset.inMinutes,
+    ),
+  );
 
   /// [send] for commands answered by `RESP_OK` acknowledging [opcode].
   Future<LockStatus> sendForOk(int opcode, List<int> plaintext) async {
