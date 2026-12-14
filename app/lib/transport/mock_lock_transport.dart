@@ -74,8 +74,9 @@ final class MockLockTransport implements LockTransport {
     ),
   ];
 
-  /// [latency] fakes the BLE round trip once per sync (on `hello`), scan, or
-  /// provisioning request.
+  /// [latency] fakes the BLE round trip once per sync or command (on
+  /// `hello`; the extra `hello` before each further log page is free), scan,
+  /// or provisioning request.
   MockLockTransport({
     int eventCount = 8,
     this.latency = Duration.zero,
@@ -115,6 +116,16 @@ final class MockLockTransport implements LockTransport {
 
   /// Session nonce from the last [hello]; single-use.
   Uint8List? _sessionNonce;
+
+  /// The last `GET_LOGS` page had `HAS_MORE`: the next [hello] continues a
+  /// sync and skips [latency].
+  bool _midSync = false;
+
+  /// BLE keys of the lock's current seed (demo seed until paired).
+  BleKeys get _activeKeys => BleKeys.derive(_activeMasterSeed, _activeDeviceId);
+
+  /// BLE keys of the demo seed (vector_01), used in simulation mode.
+  static final demoKeys = BleKeys.derive(demoMasterSeed, demoDeviceId);
 
   /// Provisioning started by [provisionInit] and awaiting confirmation.
   final _pending = <String, ({ProvisionSeed seed, MockLockDevice device})>{};
@@ -364,7 +375,11 @@ final class MockLockTransport implements LockTransport {
 
   @override
   Future<LockHello> hello() async {
-    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    final continuing = _midSync;
+    _midSync = false;
+    if (latency > Duration.zero && !continuing) {
+      await Future<void>.delayed(latency);
+    }
     final payload = Uint8List(26);
     for (var i = 0; i < 16; i++) {
       payload[i] = _random.nextInt(256);
@@ -376,8 +391,15 @@ final class MockLockTransport implements LockTransport {
     return LockHello.fromPayload(payload);
   }
 
-  @override
-  Future<LogPage> getLogs(int startIdx, int maxCount) async {
+  /// Mock-only, unencrypted view of one `RESP_LOGS` page; the app reads
+  /// pages through [command] (`CMD_GET_LOGS`, Mode B).
+  Future<LogPage> getLogs(int startIdx, int maxCount) async =>
+      LogPage.fromPayload(
+        _logsPayload(startIdx, maxCount),
+        flags: startIdx + maxCount < _records.length ? LogPage.hasMoreFlag : 0,
+      );
+
+  Uint8List _logsPayload(int startIdx, int maxCount) {
     RangeError.checkValueInInterval(startIdx, 0, _records.length, 'startIdx');
     RangeError.checkValueInInterval(
       maxCount,
@@ -397,8 +419,48 @@ final class MockLockTransport implements LockTransport {
         _records[startIdx + i],
       );
     }
-    final more = startIdx + count < _records.length;
-    return LogPage.fromPayload(payload, flags: more ? LogPage.hasMoreFlag : 0);
+    return payload;
+  }
+
+  /// Like the firmware's `dispatch_operational_cmd`: take the session
+  /// nonce (single use, wiped before decrypting), verify the frame with the
+  /// active keys, then answer under the same nonce.
+  @override
+  Future<Uint8List> command(Uint8List frame) async {
+    final opcode = frame.length >= 2 ? frame[1] : 0;
+    final nonce = _sessionNonce;
+    _sessionNonce = null;
+    if (nonce == null) return _respErr(opcode, BleErrorCode.nonceInvalid);
+    final codec = BleFrameCodec(_activeKeys, random: _secureRandom);
+    final BleDecryptedFrame request;
+    try {
+      request = codec.decryptBleFrame(rawFrame: frame, nonce: nonce);
+    } on BleFrameException catch (e) {
+      return _respErr(opcode, e.error.code);
+    }
+    final pt = request.plaintext;
+    switch (request.opcode) {
+      case BleOpcode.cmdGetLogs:
+        if (pt.length != 3 || pt[2] == 0) {
+          return _respErr(opcode, BleErrorCode.invalidFrame);
+        }
+        final start = ByteData.sublistView(pt).getUint16(0, Endian.little);
+        if (start > _records.length) {
+          return _respErr(opcode, BleErrorCode.invalidFrame);
+        }
+        final count = min(pt[2], LogPage.maxRecords);
+        final more =
+            start + min(count, _records.length - start) < _records.length;
+        _midSync = more;
+        return codec.encryptBleFrame(
+          opcode: BleOpcode.respLogs,
+          flags: BleFrameFlag.isResponse | (more ? BleFrameFlag.hasMore : 0),
+          nonce: nonce,
+          plaintext: _logsPayload(start, count),
+        );
+      default:
+        return _respErr(opcode, BleErrorCode.invalidFrame);
+    }
   }
 
   /// Simulates NVS tampering: XOR one byte of a retained record, where

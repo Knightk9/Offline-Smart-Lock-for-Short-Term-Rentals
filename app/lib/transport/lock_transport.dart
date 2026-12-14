@@ -8,7 +8,11 @@ abstract final class BleOpcode {
   static const cmdUnpair = 0x30;
   static const cmdHello = 0x10;
   static const respNonce = 0x90;
+  static const cmdUnlock = 0x20;
+  static const cmdSyncTime = 0x21;
   static const cmdGetLogs = 0x22;
+  static const cmdChangeMasterPin = 0x23;
+  static const cmdBlacklistPin = 0x24;
   static const respLogs = 0xA2;
   static const respOk = 0x80;
   static const respErr = 0xFF;
@@ -149,8 +153,13 @@ final class ProvisioningException implements Exception {
 abstract interface class LockTransport {
   Future<LockHello> hello();
 
-  /// [startIdx] is a zero-based offset from the oldest retained record.
-  Future<LogPage> getLogs(int startIdx, int maxCount);
+  /// Writes one complete Mode B operational command frame (`0x20`..`0x24`:
+  /// UNLOCK, SYNC_TIME, GET_LOGS, CHANGE_MASTER_PIN, BLACKLIST_PIN), MAC'd
+  /// under the nonce of the preceding [hello], and returns the raw reply
+  /// frame (`RESP_OK`, `RESP_LOGS` or `RESP_ERR`). Like the firmware, the
+  /// lock accepts one command per [hello]. Use `LockClient` to build and
+  /// verify the frames.
+  Future<Uint8List> command(Uint8List frame);
 
   /// Scans nearby locks advertising the Smart Lock GATT service (SPEC §3.1).
   Future<List<DiscoveredLock>> scanLocks();

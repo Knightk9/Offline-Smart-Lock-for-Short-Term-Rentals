@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_lock_owner/crypto/ble_frame.dart';
 import 'package:smart_lock_owner/logs/log_chain.dart';
 import 'package:smart_lock_owner/logs/log_sync.dart';
 import 'package:smart_lock_owner/transport/lock_transport.dart';
@@ -13,25 +14,33 @@ final class _SpyTransport implements LockTransport {
   final Uint8List Function(int call, Uint8List payload)? rewrite;
   final starts = <int>[];
 
-  @override
-  Future<LockHello> hello() => inner.hello();
+  Uint8List? _nonce;
+  final _codec = BleFrameCodec(MockLockTransport.demoKeys);
 
   @override
-  Future<LogPage> getLogs(int startIdx, int maxCount) async {
-    starts.add(startIdx);
-    final page = await inner.getLogs(startIdx, maxCount);
-    final payload = Uint8List(LogPage.headerSize + page.count * 20);
-    ByteData.sublistView(payload)
-      ..setUint16(0, page.totalLogs, Endian.little)
-      ..setUint16(2, page.startIdx, Endian.little)
-      ..setUint8(4, page.count);
-    for (var i = 0; i < page.count; i++) {
-      payload.setAll(6 + i * 20, page.records[i].raw);
-    }
+  Future<LockHello> hello() async {
+    final hello = await inner.hello();
+    _nonce = Uint8List.fromList(hello.nonce);
+    return hello;
+  }
+
+  /// Opens the Mode B `RESP_LOGS` like a man in the middle holding the
+  /// keys, lets [rewrite] change the payload, and seals it again.
+  @override
+  Future<Uint8List> command(Uint8List frame) async {
+    final reply = await inner.command(frame);
+    final nonce = _nonce!;
+    final page = _codec.decryptBleFrame(rawFrame: reply, nonce: nonce);
+    starts.add(
+      ByteData.sublistView(page.plaintext).getUint16(2, Endian.little),
+    );
+    final payload = Uint8List.fromList(page.plaintext);
     final out = rewrite?.call(starts.length - 1, payload) ?? payload;
-    return LogPage.fromPayload(
-      out,
-      flags: page.hasMore ? LogPage.hasMoreFlag : 0,
+    return _codec.encryptBleFrame(
+      opcode: page.opcode,
+      flags: page.flags,
+      nonce: nonce,
+      plaintext: out,
     );
   }
 
@@ -82,7 +91,7 @@ void main() {
 
   test('empty log syncs in one request and is valid', () async {
     final spy = _SpyTransport(MockLockTransport(eventCount: 0));
-    final result = await syncLogs(spy);
+    final result = await syncLogs(spy, MockLockTransport.demoKeys);
     expect(spy.starts, [0]);
     expect(result.records, isEmpty);
     expect(result.anchorChainHash, genesisChainHash);
@@ -91,7 +100,7 @@ void main() {
 
   test('50 logs: 9 pages, start_idx advances by count', () async {
     final spy = _SpyTransport(MockLockTransport(eventCount: 50));
-    final result = await syncLogs(spy);
+    final result = await syncLogs(spy, MockLockTransport.demoKeys);
     expect(spy.starts, [0, 6, 12, 18, 24, 30, 36, 42, 48]);
     expect(result.records.map((r) => r.logId), List.generate(50, (i) => i));
     expect(result.isValid, isTrue);
@@ -99,7 +108,7 @@ void main() {
 
   test('event 201: 200 logs verify from the anchor, not genesis', () async {
     final mock = MockLockTransport(eventCount: 201);
-    final result = await syncLogs(mock);
+    final result = await syncLogs(mock, MockLockTransport.demoKeys);
     expect(result.records, hasLength(200));
     expect(result.records.first.logId, 1);
     expect(result.isValid, isTrue);
@@ -112,7 +121,7 @@ void main() {
   test('flipping any one byte of a record is reported', () async {
     for (var offset = 0; offset < LogRecord.size; offset++) {
       final mock = MockLockTransport(eventCount: 50)..tamperRecord(20, offset);
-      final result = await syncLogs(mock);
+      final result = await syncLogs(mock, MockLockTransport.demoKeys);
       expect(result.isValid, isFalse, reason: 'byte $offset');
       // Body bytes break record 20; chain_hash bytes break 20 and 21.
       expect(
@@ -127,14 +136,14 @@ void main() {
     for (final index in [0, 5, 6, 48, 49]) {
       final mock = MockLockTransport(eventCount: 50)
         ..tamperRecord(index, 7, xor: 0x80);
-      final result = await syncLogs(mock);
+      final result = await syncLogs(mock, MockLockTransport.demoKeys);
       expect(result.brokenIndexes, [index], reason: 'record $index');
     }
   });
 
   test('corrupted anchor is reported on the oldest record', () async {
     final mock = MockLockTransport(eventCount: 201)..tamperAnchor(3);
-    final result = await syncLogs(mock);
+    final result = await syncLogs(mock, MockLockTransport.demoKeys);
     expect(result.brokenIndexes, [0]);
   });
 
@@ -149,7 +158,7 @@ void main() {
         return out;
       },
     );
-    final result = await syncLogs(spy);
+    final result = await syncLogs(spy, MockLockTransport.demoKeys);
     expect(result.isValid, isFalse);
     expect(result.brokenIndexes, [8, 11]);
   });
@@ -162,7 +171,10 @@ void main() {
         return payload;
       },
     );
-    await expectLater(syncLogs(spy), throwsA(isA<LogSyncException>()));
+    await expectLater(
+      syncLogs(spy, MockLockTransport.demoKeys),
+      throwsA(isA<LogSyncException>()),
+    );
   });
 
   test('a page echoing the wrong start_idx is rejected', () async {
@@ -173,7 +185,10 @@ void main() {
         return payload;
       },
     );
-    await expectLater(syncLogs(spy), throwsA(isA<LogSyncException>()));
+    await expectLater(
+      syncLogs(spy, MockLockTransport.demoKeys),
+      throwsA(isA<LogSyncException>()),
+    );
   });
 
   test('stopping before total_logs is rejected', () async {
@@ -181,6 +196,9 @@ void main() {
       MockLockTransport(eventCount: 6),
       rewrite: (call, payload) => payload..[0] = 7,
     );
-    await expectLater(syncLogs(spy), throwsA(isA<LogSyncException>()));
+    await expectLater(
+      syncLogs(spy, MockLockTransport.demoKeys),
+      throwsA(isA<LogSyncException>()),
+    );
   });
 }

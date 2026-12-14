@@ -255,6 +255,28 @@ void main() {
       roundTrip(u['frame'] as Map<String, dynamic>, u['nonce_hex'] as String);
     });
 
+    test('vector_05: CMD_GET_LOGS and the Mode B RESP_LOGS page', () {
+      final g = v['vector_05_ble_get_logs_page_6x20b'] as Map<String, dynamic>;
+      final nonce = g['nonce_hex'] as String;
+      final req = g['cmd_get_logs'] as Map<String, dynamic>;
+      final resp = g['resp_logs_page_6_records'] as Map<String, dynamic>;
+      // What syncLogs sends for the first page: start_idx 0 (u16LE), max 6.
+      expect(req['plaintext_hex'], _hex([0, 0, LogPage.maxRecords]));
+      roundTrip(req, nonce);
+      roundTrip(resp, nonce);
+      final out = codec.decryptBleFrame(
+        rawFrame: _bytes(resp['full_frame_hex'] as String),
+        nonce: _bytes(nonce),
+      );
+      expect(out.opcode, BleOpcode.respLogs);
+      expect(out.flags & BleFrameFlag.isResponse, isNonZero);
+      final page = LogPage.fromPayload(out.plaintext, flags: out.flags);
+      expect(page.hasMore, isTrue);
+      expect(page.startIdx, 0);
+      expect(page.totalLogs, 12);
+      expect([for (final r in page.records) _hex(r.raw)], g['records_20b_hex']);
+    });
+
     test('vector_02: 1-bit tamper and replay are rejected', () {
       final v2 =
           v['vector_02_ble_cmd_unlock_and_provisioning']

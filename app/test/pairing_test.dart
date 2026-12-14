@@ -103,8 +103,7 @@ final class _ConfirmSpy implements LockTransport {
   @override
   Future<LockHello> hello() => inner.hello();
   @override
-  Future<LogPage> getLogs(int startIdx, int maxCount) =>
-      inner.getLogs(startIdx, maxCount);
+  Future<Uint8List> command(Uint8List frame) => inner.command(frame);
   @override
   Future<List<DiscoveredLock>> scanLocks() => inner.scanLocks();
   @override

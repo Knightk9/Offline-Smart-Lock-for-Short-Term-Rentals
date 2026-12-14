@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_setup.dart';
+import 'crypto/ble_frame.dart';
 import 'crypto/offline_pin.dart';
 import 'guests/guest_book.dart';
 import 'pairing/pairing_service.dart';
@@ -24,6 +25,7 @@ Future<void> main() async {
       transport: setup.transport,
       pinEngine: setup.pinEngine,
       deviceId: setup.deviceId,
+      keys: setup.keys,
       guestBook: setup.guestBook,
       credentialStore: setup.credentialStore,
       simulation: setup.simulation,
@@ -40,6 +42,7 @@ class OwnerApp extends StatelessWidget {
     required this.pinEngine,
     required this.deviceId,
     required this.guestBook,
+    this.keys,
     this.credentialStore,
     this.simulation = true,
     this.clock = DateTime.now,
@@ -52,6 +55,9 @@ class OwnerApp extends StatelessWidget {
   final OfflinePinEngine pinEngine;
   final int deviceId;
   final GuestBook guestBook;
+
+  /// BLE keys of the paired lock; null means the demo seed.
+  final BleKeys? keys;
   final CredentialStore? credentialStore;
   final DateTime Function() clock;
 
@@ -149,6 +155,7 @@ class OwnerApp extends StatelessWidget {
         transport: transport,
         pinEngine: pinEngine,
         deviceId: deviceId,
+        keys: keys ?? MockLockTransport.demoKeys,
         clock: clock,
         guestBook: guestBook,
         credentialStore: credentialStore,
@@ -164,6 +171,7 @@ class _Home extends StatefulWidget {
     required this.transport,
     required this.pinEngine,
     required this.deviceId,
+    required this.keys,
     required this.clock,
     required this.guestBook,
     required this.credentialStore,
@@ -175,6 +183,7 @@ class _Home extends StatefulWidget {
   final LockTransport transport;
   final OfflinePinEngine pinEngine;
   final int deviceId;
+  final BleKeys keys;
   final DateTime Function() clock;
   final GuestBook guestBook;
   final CredentialStore? credentialStore;
@@ -188,6 +197,7 @@ class _HomeState extends State<_Home> {
   late bool _simulation = widget.simulation;
   late LockTransport _transport = widget.transport;
   late int _deviceId = widget.deviceId;
+  late BleKeys _keys = widget.keys;
   late OfflinePinEngine _pinEngine = widget.pinEngine;
   late GuestBook _guestBook = widget.guestBook;
   late CredentialStore _credentialStore =
@@ -199,6 +209,7 @@ class _HomeState extends State<_Home> {
     if (old.simulation != widget.simulation) _simulation = widget.simulation;
     if (old.transport != widget.transport) _transport = widget.transport;
     if (old.deviceId != widget.deviceId) _deviceId = widget.deviceId;
+    if (old.keys != widget.keys) _keys = widget.keys;
     if (old.pinEngine != widget.pinEngine) _pinEngine = widget.pinEngine;
     if (old.guestBook != widget.guestBook) _guestBook = widget.guestBook;
     if (old.credentialStore != widget.credentialStore) {
@@ -217,6 +228,10 @@ class _HomeState extends State<_Home> {
     setState(() {
       _simulation = false;
       _deviceId = result.deviceId;
+      _keys = BleKeys.derive(
+        result.credentials.masterSeed,
+        result.credentials.deviceId,
+      );
       _pinEngine = OfflinePinEngine(kPin: kPin);
       _guestBook = nextBook;
     });
@@ -236,6 +251,7 @@ class _HomeState extends State<_Home> {
     setState(() {
       _simulation = true;
       _deviceId = MockLockTransport.demoDeviceId;
+      _keys = MockLockTransport.demoKeys;
       _pinEngine = OfflinePinEngine(kPin: kPin);
       _guestBook = nextBook;
       _transport = current is MockLockTransport
@@ -289,6 +305,7 @@ class _HomeState extends State<_Home> {
                 ),
                 LogScreen(
                   transport: _transport,
+                  keys: _keys,
                   guestBook: _guestBook,
                   clock: widget.clock,
                 ),

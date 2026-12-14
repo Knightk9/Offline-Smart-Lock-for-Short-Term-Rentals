@@ -32,7 +32,7 @@ Future<List<LogRecord>> _unlocks(
 }) async {
   final mock = MockLockTransport(eventCount: eventCount);
   pins.forEach(mock.simulatePinUnlock);
-  final result = await syncLogs(mock);
+  final result = await syncLogs(mock, MockLockTransport.demoKeys);
   expect(result.isValid, isTrue);
   return result.records;
 }
@@ -125,7 +125,7 @@ void main() {
     final mock = MockLockTransport(eventCount: 199);
     mock.simulatePinUnlock('956481967');
     mock.simulatePinUnlock('503215314'); // Overwrites the oldest record.
-    final result = await syncLogs(mock);
+    final result = await syncLogs(mock, MockLockTransport.demoKeys);
     expect(result.isValid, isTrue);
     expect(result.records, hasLength(LogPage.capacity));
     expect(result.records.first.logId, 1);
@@ -206,7 +206,7 @@ void main() {
     final mock = MockLockTransport();
     final at = DateTime.utc(2026, 12, 14, 9, 41, 7);
     mock.simulatePinUnlock('956481967', at: at);
-    final result = await syncLogs(mock);
+    final result = await syncLogs(mock, MockLockTransport.demoKeys);
     expect(result.isValid, isTrue);
     expect(result.records.last.timestampUtc, at.millisecondsSinceEpoch ~/ 1000);
   });

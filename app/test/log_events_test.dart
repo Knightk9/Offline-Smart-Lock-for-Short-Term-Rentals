@@ -25,7 +25,7 @@ final class _RealLike implements LockTransport {
   @override
   Future<LockHello> hello() => inner.hello();
   @override
-  Future<LogPage> getLogs(int s, int m) => inner.getLogs(s, m);
+  Future<Uint8List> command(Uint8List f) => inner.command(f);
   @override
   Future<List<DiscoveredLock>> scanLocks() => inner.scanLocks();
   @override
@@ -53,6 +53,7 @@ Future<String> _logText(WidgetTester tester, LockTransport transport) async {
       home: Scaffold(
         body: LogScreen(
           transport: transport,
+          keys: MockLockTransport.demoKeys,
           guestBook: GuestBook(kPin: kPin, storage: MemoryGuestStorage()),
           clock: () => DateTime.utc(2026, 12, 9, 7, 25),
         ),

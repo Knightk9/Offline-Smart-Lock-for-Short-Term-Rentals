@@ -15,7 +15,7 @@ final class BleUnavailableTransport implements LockTransport {
   Future<LockHello> hello() async => _fail();
 
   @override
-  Future<LogPage> getLogs(int startIdx, int maxCount) async => _fail();
+  Future<Uint8List> command(Uint8List frame) async => _fail();
 
   @override
   Future<List<DiscoveredLock>> scanLocks() async => _fail();

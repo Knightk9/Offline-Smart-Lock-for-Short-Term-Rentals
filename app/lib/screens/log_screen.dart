@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../crypto/ble_frame.dart';
 import '../guests/guest_book.dart';
 import '../logs/log_events.dart';
 import '../logs/log_sync.dart';
@@ -11,10 +12,14 @@ class LogScreen extends StatefulWidget {
   const LogScreen({
     super.key,
     required this.transport,
+    required this.keys,
     required this.guestBook,
     this.clock = DateTime.now,
   });
   final LockTransport transport;
+
+  /// BLE keys of the current lock (demo seed in simulation).
+  final BleKeys keys;
   final GuestBook guestBook;
   final DateTime Function() clock;
 
@@ -46,7 +51,7 @@ class _LogScreenState extends State<LogScreen> {
       old.guestBook.removeListener(_onGuestsChanged);
       widget.guestBook.addListener(_onGuestsChanged);
     }
-    if (old.transport != widget.transport) {
+    if (old.transport != widget.transport || old.keys != widget.keys) {
       // Another lock (e.g. back to the mock after unpairing): start over.
       _result = null;
       _syncedAt = null;
@@ -102,9 +107,11 @@ class _LogScreenState extends State<LogScreen> {
   /// Keeps the previous result on screen until the new one arrives.
   Future<void> _run({required bool announce}) async {
     final transport = widget.transport;
+    final keys = widget.keys;
+    bool stale() => transport != widget.transport || keys != widget.keys;
     try {
-      final result = await syncLogs(transport);
-      if (!mounted || transport != widget.transport) return;
+      final result = await syncLogs(transport, keys);
+      if (!mounted || stale()) return;
       final at = widget.clock();
       setState(() {
         _result = result;
@@ -120,7 +127,7 @@ class _LogScreenState extends State<LogScreen> {
       });
       if (announce) _toast(_syncedText(result, at));
     } catch (_) {
-      if (!mounted || transport != widget.transport) return;
+      if (!mounted || stale()) return;
       setState(() {
         _failed = true;
         _syncing = false;

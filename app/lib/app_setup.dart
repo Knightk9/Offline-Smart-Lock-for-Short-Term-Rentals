@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'crypto/ble_frame.dart';
 import 'crypto/offline_pin.dart';
 import 'guests/encrypted_guest_storage.dart';
 import 'guests/guest_book.dart';
@@ -15,6 +16,7 @@ final class AppSetup {
   const AppSetup._({
     required this.simulation,
     required this.deviceId,
+    required this.keys,
     required this.pinEngine,
     required this.transport,
     required this.guestBook,
@@ -26,6 +28,9 @@ final class AppSetup {
   /// transport is the mock.
   final bool simulation;
   final int deviceId;
+
+  /// BLE Mode B keys of the paired lock, or of the demo seed.
+  final BleKeys keys;
   final OfflinePinEngine pinEngine;
   final LockTransport transport;
   final GuestBook guestBook;
@@ -73,6 +78,9 @@ Future<AppSetup> loadAppSetup({
   return AppSetup._(
     simulation: paired == null,
     deviceId: deviceId,
+    keys: paired == null
+        ? MockLockTransport.demoKeys
+        : BleKeys.derive(paired.masterSeed, paired.deviceId),
     pinEngine: OfflinePinEngine(kPin: kPin),
     transport: switch (paired) {
       null => MockLockTransport(latency: mockLatency),
