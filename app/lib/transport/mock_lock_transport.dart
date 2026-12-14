@@ -64,7 +64,23 @@ final class MockLockTransport implements LockTransport {
     return LogPage.fromPayload(payload, flags: more ? LogPage.hasMoreFlag : 0);
   }
 
-  // Generate linked fixtures only. The app does not verify the chain yet.
+  /// Simulates NVS tampering: XOR one byte of a retained record, where
+  /// [index] counts from the oldest retained record.
+  void tamperRecord(int index, int byteOffset, {int xor = 0x01}) {
+    RangeError.checkValidIndex(index, _records, 'index');
+    RangeError.checkValueInInterval(byteOffset, 0, LogRecord.size - 1);
+    if (xor & 0xff == 0) throw ArgumentError.value(xor, 'xor');
+    _records[index][byteOffset] ^= xor;
+  }
+
+  /// Simulates a corrupted `anchor_chain_hash` in NVS.
+  void tamperAnchor(int byteOffset, {int xor = 0x01}) {
+    RangeError.checkValueInInterval(byteOffset, 0, 7);
+    if (xor & 0xff == 0) throw ArgumentError.value(xor, 'xor');
+    _anchor = Uint8List.fromList(_anchor)..[byteOffset] ^= xor;
+  }
+
+  // Linked fixtures, verified by LogChainVerifier.
   static Uint8List _sampleRecord(int id, Uint8List previous) {
     const events = [0x02, 0x01, 0x04, 0x02, 0x07, 0x03, 0x01, 0x02];
     final event = events[id % events.length];
