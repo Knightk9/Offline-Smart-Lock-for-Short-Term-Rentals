@@ -74,35 +74,72 @@ class _PinScreenState extends State<PinScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final pin = _pin;
+    final heroFg = pin != null
+        ? colors.onPrimaryContainer
+        : colors.onSurfaceVariant;
+    final heroIconBg = pin != null
+        ? colors.primary.withValues(alpha: 0.14)
+        : colors.surfaceContainerHighest;
+    final heroIconColor = pin != null
+        ? colors.primary
+        : colors.onSurfaceVariant;
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       children: [
-        Text('Tạo PIN', style: theme.textTheme.headlineMedium),
-        const SizedBox(height: 20),
-        Container(
-          padding: const EdgeInsets.all(24),
+        Text(
+          'Tạo PIN',
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 8),
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            color: const Color(0xff123740),
+            borderRadius: BorderRadius.circular(16),
+            color: pin != null
+                ? colors.primaryContainer
+                : colors.surfaceContainerHigh,
+            border: Border.all(
+              color: pin != null
+                  ? colors.primary.withValues(alpha: 0.3)
+                  : colors.outlineVariant,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.key_rounded, color: Color(0xff8de6cf)),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: heroIconBg,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(
+                      Icons.key_rounded,
+                      size: 20,
+                      color: heroIconColor,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       pin == null ? 'Chưa tạo PIN' : 'PIN ${_types[_type]}',
-                      style: const TextStyle(color: Colors.white),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: heroFg,
+                      ),
                     ),
                   ),
                   if (pin != null)
                     IconButton(
                       tooltip: 'Sao chép PIN',
-                      color: Colors.white,
+                      color: colors.onPrimaryContainer,
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: pin));
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -113,75 +150,135 @@ class _PinScreenState extends State<PinScreen> {
                     ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
               FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
                 child: Text(
                   pin == null ? '••• ••• •••' : _group(pin),
                   semanticsLabel: pin?.split('').join(' '),
-                  style: const TextStyle(
-                    fontSize: 36,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 3,
-                    color: Colors.white,
+                  style: theme.textTheme.headlineLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 4,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: pin != null
+                        ? colors.onPrimaryContainer
+                        : colors.onSurfaceVariant,
                   ),
                 ),
               ),
               const SizedBox(height: 8),
-              Text(
-                _validity(),
-                style: const TextStyle(color: Color(0xffb7d4d9)),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.schedule_outlined, size: 16, color: heroFg),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _validity(),
+                      style: theme.textTheme.bodySmall?.copyWith(color: heroFg),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 24),
-        Text('Loại PIN', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final entry in _types.entries)
-              ChoiceChip(
-                label: Text(entry.value),
-                selected: entry.key == _type,
-                showCheckmark: false,
-                onSelected: (_) => _update(() => _type = entry.key),
-              ),
-          ],
         ),
         const SizedBox(height: 16),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.schedule_rounded),
-          title: const Text('Bắt đầu'),
-          subtitle: Text(_formatLocal(_startUtc)),
-          trailing: const Icon(Icons.edit_calendar_outlined),
-          onTap: _pickStart,
-        ),
-        if (_type == PinType.duration)
-          DropdownButtonFormField<int>(
-            key: const ValueKey('duration'),
-            initialValue: _hours,
-            decoration: const InputDecoration(
-              labelText: 'Thời lượng',
-              prefixIcon: Icon(Icons.timelapse_rounded),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Loại PIN',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final entry in _types.entries)
+                      ChoiceChip(
+                        label: Text(entry.value),
+                        selected: entry.key == _type,
+                        showCheckmark: false,
+                        onSelected: (_) => _update(() => _type = entry.key),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                ListTile(
+                  visualDensity: VisualDensity.compact,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(color: colors.outlineVariant),
+                  ),
+                  tileColor: colors.surfaceContainerLowest,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  leading: Icon(Icons.schedule_rounded, color: colors.primary),
+                  title: Text(
+                    'Bắt đầu',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    _formatLocal(_startUtc),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  trailing: Icon(
+                    Icons.edit_calendar_outlined,
+                    color: colors.onSurfaceVariant,
+                  ),
+                  onTap: _pickStart,
+                ),
+                if (_type == PinType.duration) ...[
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<int>(
+                    key: const ValueKey('duration'),
+                    initialValue: _hours,
+                    decoration: InputDecoration(
+                      labelText: 'Thời lượng',
+                      prefixIcon: Icon(
+                        Icons.timelapse_rounded,
+                        color: colors.primary,
+                      ),
+                    ),
+                    items: [
+                      for (final h in _durations)
+                        DropdownMenuItem(
+                          value: h,
+                          child: Text(_durationLabel(h)),
+                        ),
+                    ],
+                    onChanged: (h) => _update(() => _hours = h ?? _hours),
+                  ),
+                ],
+              ],
             ),
-            items: [
-              for (final h in _durations)
-                DropdownMenuItem(value: h, child: Text(_durationLabel(h))),
-            ],
-            onChanged: (h) => _update(() => _hours = h ?? _hours),
           ),
-        const SizedBox(height: 20),
+        ),
+        const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: _generate,
           icon: const Icon(Icons.password_rounded),
           label: const Text('Tạo PIN'),
         ),
-        const SizedBox(height: 12),
-        const Text(
+        const SizedBox(height: 16),
+        Text(
           'Mã tạo offline, khóa tự kiểm tra theo giờ UTC.',
           textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
         ),
       ],
     );

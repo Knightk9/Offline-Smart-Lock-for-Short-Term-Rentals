@@ -45,6 +45,8 @@ class _LogScreenState extends State<LogScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return FutureBuilder<LogSyncResult>(
       future: _sync,
       builder: (context, snapshot) {
@@ -54,12 +56,34 @@ class _LogScreenState extends State<LogScreen> {
         final result = snapshot.data;
         if (result == null) {
           return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('Không đồng bộ được nhật ký.'),
-                TextButton(onPressed: _resync, child: const Text('Thử lại')),
-              ],
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.sync_problem_rounded,
+                        size: 40,
+                        color: colors.error,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Không đồng bộ được nhật ký.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.tonal(
+                        onPressed: _resync,
+                        child: const Text('Thử lại'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           );
         }
@@ -73,27 +97,34 @@ class _LogScreenState extends State<LogScreen> {
             Expanded(
               child: ListView(
                 key: ValueKey(start),
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(16),
                 children: [
                   Row(
                     children: [
                       Expanded(
                         child: Text(
                           'Nhật ký',
-                          style: Theme.of(context).textTheme.headlineMedium,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      IconButton(
+                      IconButton.filledTonal(
                         tooltip: 'Đồng bộ',
                         onPressed: _resync,
+                        style: IconButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
                         icon: const Icon(Icons.sync_rounded),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 16),
                   _VerifyBanner(result),
                   if (mock != null) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 16),
                     _DemoControls(
                       tampered: mock.isTampered,
                       onTamper: records.isEmpty
@@ -110,21 +141,46 @@ class _LogScreenState extends State<LogScreen> {
                   ],
                   const SizedBox(height: 16),
                   if (records.isEmpty)
-                    const Text('Chưa có sự kiện.')
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.inbox_outlined,
+                              size: 40,
+                              color: colors.onSurfaceVariant,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Chưa có sự kiện.',
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
                   else
                     Card(
-                      margin: EdgeInsets.zero,
-                      elevation: 0,
-                      color: Colors.white,
-                      clipBehavior: Clip.antiAlias,
                       child: Column(
                         children: [
-                          for (var i = start; i < end; i++)
+                          for (var i = start; i < end; i++) ...[
+                            if (i > start)
+                              Divider(
+                                height: 1,
+                                indent: 16,
+                                endIndent: 16,
+                                color: colors.outlineVariant,
+                              ),
                             _LogTile(
                               records[i],
                               broken: broken.contains(i),
                               key: ValueKey('log-$i'),
                             ),
+                          ],
                         ],
                       ),
                     ),
@@ -133,26 +189,43 @@ class _LogScreenState extends State<LogScreen> {
             ),
             if (records.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      tooltip: 'Trang trước',
-                      onPressed: start == 0
-                          ? null
-                          : () => setState(() => _start = start - _pageSize),
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    Text('${start + 1}–$end / ${records.length}'),
-                    IconButton(
-                      tooltip: 'Trang sau',
-                      onPressed: end < records.length
-                          ? () => setState(() => _start = end)
-                          : null,
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: colors.outlineVariant),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        tooltip: 'Trang trước',
+                        onPressed: start == 0
+                            ? null
+                            : () => setState(() => _start = start - _pageSize),
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      Text(
+                        '${start + 1}–$end / ${records.length}',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Trang sau',
+                        onPressed: end < records.length
+                            ? () => setState(() => _start = end)
+                            : null,
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -168,9 +241,12 @@ class _VerifyBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final ok = result.isValid;
     final count = result.brokenIndexes.length;
+    final fg = ok ? colors.onPrimaryContainer : colors.onErrorContainer;
+    final accent = ok ? colors.primary : colors.error;
     return Semantics(
       liveRegion: true,
       child: Container(
@@ -178,36 +254,38 @@ class _VerifyBanner extends StatelessWidget {
         decoration: BoxDecoration(
           color: ok ? colors.primaryContainer : colors.errorContainer,
           borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: accent.withValues(alpha: 0.3)),
         ),
         child: Row(
           children: [
-            Icon(
-              ok ? Icons.verified_user_outlined : Icons.gpp_bad_outlined,
-              color: ok ? colors.primary : colors.error,
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(
+                ok ? Icons.verified_user_outlined : Icons.gpp_bad_outlined,
+                color: accent,
+              ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 16),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     ok ? 'Đã xác minh' : 'Nhật ký đã bị sửa',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: ok
-                          ? colors.onPrimaryContainer
-                          : colors.onErrorContainer,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: fg,
                     ),
                   ),
                   Text(
                     ok
                         ? '${result.records.length} bản ghi · chuỗi hash nguyên vẹn'
                         : '$count bản ghi sai chuỗi hash',
-                    style: TextStyle(
-                      color: ok
-                          ? colors.onPrimaryContainer
-                          : colors.onErrorContainer,
-                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: fg),
                   ),
                 ],
               ),
@@ -267,23 +345,47 @@ class _LogTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final time = DateTime.fromMillisecondsSinceEpoch(
       record.timestampUtc * 1000,
       isUtc: true,
     );
     final ok = record.resultCode == 0;
-    final colors = Theme.of(context).colorScheme;
-    final when =
-        '${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')} UTC';
+    final when = _formatLocal(time);
     return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       tileColor: broken ? colors.errorContainer : null,
-      leading: Icon(
-        ok ? Icons.check_circle_outline : Icons.error_outline,
-        semanticLabel: ok ? 'Thành công' : 'Lỗi',
-        color: ok ? colors.primary : colors.error,
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: broken
+              ? colors.error.withValues(alpha: 0.14)
+              : (ok ? colors.primaryContainer : colors.errorContainer),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Icon(
+          ok ? Icons.check_circle_outline : Icons.error_outline,
+          semanticLabel: ok ? 'Thành công' : 'Lỗi',
+          color: ok
+              ? (broken ? colors.onErrorContainer : colors.primary)
+              : colors.error,
+        ),
       ),
-      title: Text(_events[record.eventType] ?? 'Sự kiện khác'),
-      subtitle: Text(broken ? '$when · Sai chuỗi hash' : when),
+      title: Text(
+        _events[record.eventType] ?? 'Sự kiện khác',
+        style: theme.textTheme.bodyLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: broken ? colors.onErrorContainer : colors.onSurface,
+        ),
+      ),
+      subtitle: Text(
+        broken ? '$when · Sai chuỗi hash' : when,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: broken ? colors.onErrorContainer : colors.onSurfaceVariant,
+        ),
+      ),
       trailing: broken
           ? Icon(
               Icons.warning_amber_rounded,
@@ -292,5 +394,18 @@ class _LogTile extends StatelessWidget {
             )
           : null,
     );
+  }
+
+  static String _formatLocal(DateTime utc) {
+    final t = utc.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final offset = t.timeZoneOffset;
+    final sign = offset.isNegative ? '-' : '+';
+    final abs = offset.abs();
+    final zone = abs.inMinutes % 60 == 0
+        ? 'GMT$sign${abs.inHours}'
+        : 'GMT$sign${abs.inHours}:${two(abs.inMinutes % 60)}';
+    return '${two(t.day)}/${two(t.month)}/${t.year} '
+        '${two(t.hour)}:${two(t.minute)} ($zone)';
   }
 }
