@@ -23,6 +23,7 @@ class LogScreen extends StatefulWidget {
 class _LogScreenState extends State<LogScreen> {
   static const _pageSize = LogPage.maxRecords;
 
+  /// First row of the current page, counted in display order (newest first).
   int _start = 0;
   LogSyncResult? _result;
   DateTime? _syncedAt;
@@ -53,23 +54,41 @@ class _LogScreenState extends State<LogScreen> {
 
   void _onGuestsChanged() => setState(() {});
 
+  Widget _logTile(List<LogRecord> records, int i, Set<int> broken) => _LogTile(
+    records[i],
+    broken: broken.contains(i),
+    guest: _guestLabel(records[i]),
+    key: ValueKey('log-$i'),
+  );
+
   /// Who a record belongs to: only PIN events carry a PIN hash.
   String? _guestLabel(LogRecord record) {
     if (!GuestBook.guestPinEvents.contains(record.eventType)) return null;
     return widget.guestBook.guestFor(record)?.guestName ?? 'Không rõ';
   }
 
-  /// User-triggered sync: ignored while one is already running. [toEnd]
-  /// opens the last page (newest records) instead of the first.
-  void _sync({bool announce = true, bool toEnd = false}) {
+  /// User-triggered sync: ignored while one is already running.
+  void _sync({bool announce = true}) {
     if (_syncing) return;
     setState(() => _syncing = true);
-    _run(announce: announce, toEnd: toEnd);
+    _run(announce: announce);
+  }
+
+  /// Demo: the newest PIN the lock would accept right now is typed on the
+  /// keypad, stamped with the current time.
+  void _simulateGuestUnlock(MockLockTransport mock) {
+    final result = _result;
+    if (_syncing || result == null) return;
+    final now = widget.clock();
+    final pin = widget.guestBook.usableAt(now, result.records);
+    if (pin == null) return;
+    mock.simulatePinUnlock(pin.pin, at: now);
+    _sync(announce: false);
   }
 
   /// Syncs the whole log, then opens the page of the first broken record.
   /// Keeps the previous result on screen until the new one arrives.
-  Future<void> _run({required bool announce, bool toEnd = false}) async {
+  Future<void> _run({required bool announce}) async {
     try {
       final result = await syncLogs(widget.transport);
       if (!mounted) return;
@@ -79,11 +98,12 @@ class _LogScreenState extends State<LogScreen> {
         _syncedAt = at;
         _failed = false;
         _syncing = false;
-        _start = !result.isValid
-            ? result.brokenIndexes.first ~/ _pageSize * _pageSize
-            : (toEnd && result.records.isNotEmpty
-                  ? (result.records.length - 1) ~/ _pageSize * _pageSize
-                  : 0);
+        // Newest first: the newest broken record is the first one shown.
+        _start = result.isValid
+            ? 0
+            : (result.records.length - 1 - result.brokenIndexes.last) ~/
+                  _pageSize *
+                  _pageSize;
       });
       if (announce) _toast(_syncedText(result, at));
     } catch (_) {
@@ -179,7 +199,9 @@ class _LogScreenState extends State<LogScreen> {
     final end = (start + _pageSize).clamp(0, records.length);
     final broken = result.brokenIndexes.toSet();
     final mock = _mock;
-    final newest = widget.guestBook.pins.firstOrNull;
+    final usable = mock == null
+        ? null
+        : widget.guestBook.usableAt(widget.clock(), records);
     return Column(
       children: [
         Expanded(
@@ -244,13 +266,19 @@ class _LogScreenState extends State<LogScreen> {
                           mock.restore();
                           _sync(announce: false);
                         },
-                  onGuestUnlock: newest == null || _syncing
+                  onGuestUnlock: usable == null || _syncing
                       ? null
-                      : () {
-                          mock.simulatePinUnlock(newest.pin);
-                          _sync(announce: false, toEnd: true);
-                        },
+                      : () => _simulateGuestUnlock(mock),
                 ),
+                if (usable == null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Chưa có PIN còn hạn để giả lập khách mở khóa.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ],
               const SizedBox(height: 16),
               if (records.isEmpty)
@@ -280,20 +308,17 @@ class _LogScreenState extends State<LogScreen> {
                 Card(
                   child: Column(
                     children: [
-                      for (var i = start; i < end; i++) ...[
-                        if (i > start)
+                      // Newest first. Keys keep the record's index in log
+                      // order (oldest = 0), not its row on screen.
+                      for (var p = start; p < end; p++) ...[
+                        if (p > start)
                           Divider(
                             height: 1,
                             indent: 16,
                             endIndent: 16,
                             color: colors.outlineVariant,
                           ),
-                        _LogTile(
-                          records[i],
-                          broken: broken.contains(i),
-                          guest: _guestLabel(records[i]),
-                          key: ValueKey('log-$i'),
-                        ),
+                        _logTile(records, records.length - 1 - p, broken),
                       ],
                     ],
                   ),

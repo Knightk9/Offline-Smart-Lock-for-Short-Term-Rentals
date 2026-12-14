@@ -60,6 +60,12 @@ void main() {
     expect(find.text('Nhập sai PIN'), findsOneWidget);
     expect(find.text('1–6 / 8'), findsOneWidget);
     expect(find.text('Đã xác minh'), findsOneWidget);
+    // Newest first: page 1 holds records 7..2, top to bottom.
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('log-7'))).dy,
+      lessThan(tester.getTopLeft(find.byKey(const ValueKey('log-6'))).dy),
+    );
+    expect(find.byKey(const ValueKey('log-1')), findsNothing);
     final next = find.byTooltip('Trang sau');
     await tester.ensureVisible(next);
     await tester.pumpAndSettle();
@@ -153,7 +159,8 @@ void main() {
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Nhật ký đã bị sửa'), findsOneWidget);
-    expect(find.text('19–24 / 50'), findsOneWidget);
+    // Record 20 of 0..49 is row 30 when newest comes first.
+    expect(find.text('25–30 / 50'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('log-20')),
@@ -231,14 +238,31 @@ void main() {
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
     // Mock fixtures: PIN events with PINs this phone never issued.
-    expect(subtitle(0), startsWith('Không rõ · ')); // PIN_UNLOCK
+    expect(subtitle(7), startsWith('Không rõ · ')); // PIN_UNLOCK
     expect(subtitle(2), startsWith('Không rõ · ')); // PIN_FAIL
-    expect(subtitle(1), isNot(contains('Không rõ'))); // BLE: no guest
+    expect(subtitle(6), isNot(contains('Không rõ'))); // BLE: no guest
+    expect(
+      find.text('Chưa có PIN còn hạn để giả lập khách mở khóa.'),
+      findsNothing,
+    );
 
     await tester.tap(find.text('Giả lập khách mở khóa'));
     await tester.pumpAndSettle();
-    expect(find.text('7–9 / 9'), findsOneWidget);
-    expect(subtitle(8), startsWith('Anh Minh · '));
+    // The new record is on top of page 1, stamped with the current time.
+    expect(find.text('1–6 / 9'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('log-8'))).dy,
+      lessThan(tester.getTopLeft(find.byKey(const ValueKey('log-7'))).dy),
+    );
+    final now = _clock().toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    expect(
+      subtitle(8),
+      startsWith(
+        'Anh Minh · ${two(now.day)}/${two(now.month)}/${now.year} '
+        '${two(now.hour)}:${two(now.minute)}',
+      ),
+    );
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('log-8')),
@@ -247,5 +271,46 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Đã xác minh'), findsOneWidget);
+  });
+
+  testWidgets('guest unlock is disabled without a PIN valid right now', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final book = GuestBook(kPin: _kPin, storage: MemoryGuestStorage());
+    const nowHour = 499111; // _clock() is 07:25 of this hour.
+    Future<void> issue(String name, int start, int hours) => book.add(
+      guestName: name,
+      pin: '00000000${name.length}',
+      type: PinType.duration,
+      startHourUtc: start,
+      durationHours: hours,
+      issuedAt: _clock(),
+    );
+    await issue('Chưa tới', nowHour + 2, 24); // Starts later today.
+    await issue('Hết hạn', nowHour - 3, 1); // Ended two hours ago.
+    final mock = MockLockTransport();
+    await tester.pumpWidget(_app(mock, guests: book));
+    await tester.tap(find.byIcon(Icons.history_rounded));
+    await tester.pumpAndSettle();
+
+    final button = find.widgetWithText(OutlinedButton, 'Giả lập khách mở khóa');
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    expect(
+      find.text('Chưa có PIN còn hạn để giả lập khách mở khóa.'),
+      findsOneWidget,
+    );
+
+    // A PIN valid now enables it, even though an invalid one is newer.
+    await issue('Đang ở', nowHour, 24);
+    await issue('Tuần sau', nowHour + 168, 24);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Đang ở · '), findsOneWidget);
   });
 }

@@ -110,7 +110,8 @@ final class MockLockTransport implements LockTransport {
     return index;
   }
 
-  /// Demo: a guest types [pin] on the keypad and the door opens. The lock
+  /// Demo: a guest types [pin] on the keypad at [at] (lock RTC time; default
+  /// 10 minutes after the last record) and the door opens. The lock
   /// appends a PIN_UNLOCK record whose `pin_short_id` is
   /// `PinHash_8B(pin)[0..3]` under the demo K_PIN, chained to the last
   /// record it wrote. Wraps like the real ring buffer at 200 records.

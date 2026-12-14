@@ -40,6 +40,31 @@ final class IssuedPin {
   final String shortId;
   final DateTime issuedAt;
 
+  DateTime get startUtc => DateTime.fromMillisecondsSinceEpoch(
+    startHourUtc * Duration.millisecondsPerHour,
+    isUtc: true,
+  );
+
+  /// Lock rule (SPEC §6, Phase 2): the first entry must fall within 24 h of
+  /// the start hour, since the lock only searches `[t_now - 23 .. t_now]`.
+  static const activationWindow = Duration(hours: 24);
+
+  /// Whether the lock would accept this PIN at [now]. [usedBefore]: the PIN
+  /// already opened the door once (it is then in the lock's whitelist, or in
+  /// the used set for a one-time PIN).
+  bool acceptedAt(DateTime now, {required bool usedBefore}) {
+    final t = now.toUtc();
+    if (t.isBefore(startUtc)) return false;
+    final activating = t.isBefore(startUtc.add(activationWindow));
+    return switch (type) {
+      PinType.duration =>
+        t.isBefore(startUtc.add(Duration(hours: durationHours))) &&
+            (activating || usedBefore),
+      PinType.oneTime => activating && !usedBefore,
+      PinType.permanent => activating || usedBefore,
+    };
+  }
+
   Map<String, dynamic> toJson() => {
     'guest': guestName,
     'pin': pin,
@@ -159,6 +184,19 @@ final class GuestBook extends ChangeNotifier {
     notifyListeners();
     await storage.write(jsonEncode(_pins));
     return entry;
+  }
+
+  /// The newest PIN the lock would accept at [now], given the synced [log]
+  /// (to know which PINs already opened the door). Null if none.
+  IssuedPin? usableAt(DateTime now, Iterable<LogRecord> log) {
+    final opened = {
+      for (final r in log)
+        if (r.eventType == 0x02 && r.resultCode == 0) _hex(r.pinShortId),
+    };
+    for (final p in _pins.reversed) {
+      if (p.acceptedAt(now, usedBefore: opened.contains(p.shortId))) return p;
+    }
+    return null;
   }
 
   /// The guest whose PIN produced [record]; the latest issue wins if the

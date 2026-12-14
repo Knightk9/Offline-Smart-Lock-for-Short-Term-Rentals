@@ -134,4 +134,80 @@ void main() {
     await _issue(book, 'Chị Lan', '503215314');
     expect(book.guestFor(result.records.last)?.guestName, 'Chị Lan');
   });
+
+  group('acceptedAt follows the lock rules (SPEC §6)', () {
+    const start = 499111; // 2026-12-09 07:00 UTC
+    DateTime at(int hoursAfterStart, [int minutes = 0]) => DateTime.utc(
+      2026,
+      12,
+      9,
+      7,
+    ).add(Duration(hours: hoursAfterStart, minutes: minutes));
+    IssuedPin pin(PinType type, [int hours = 0]) => IssuedPin(
+      guestName: 'Khách',
+      pin: '956481967',
+      type: type,
+      startHourUtc: start,
+      durationHours: hours,
+      shortId: '00000000',
+      issuedAt: at(0),
+    );
+
+    test('duration: from start until start + d', () {
+      final p = pin(PinType.duration, 72);
+      expect(p.acceptedAt(at(0, -1), usedBefore: false), isFalse);
+      expect(p.acceptedAt(at(0), usedBefore: false), isTrue);
+      expect(p.acceptedAt(at(23, 59), usedBefore: false), isTrue);
+      // First entry after 24 h: outside the lock's activation search.
+      expect(p.acceptedAt(at(30), usedBefore: false), isFalse);
+      expect(p.acceptedAt(at(30), usedBefore: true), isTrue);
+      expect(p.acceptedAt(at(72), usedBefore: true), isFalse);
+      final short = pin(PinType.duration, 1);
+      expect(short.acceptedAt(at(0, 59), usedBefore: false), isTrue);
+      expect(short.acceptedAt(at(1), usedBefore: false), isFalse);
+    });
+
+    test('one-time: once, within 24 h of start', () {
+      final p = pin(PinType.oneTime);
+      expect(p.acceptedAt(at(5), usedBefore: false), isTrue);
+      expect(p.acceptedAt(at(5), usedBefore: true), isFalse);
+      expect(p.acceptedAt(at(24), usedBefore: false), isFalse);
+    });
+
+    test('permanent: activate within 24 h, then forever', () {
+      final p = pin(PinType.permanent);
+      expect(p.acceptedAt(at(-1), usedBefore: false), isFalse);
+      expect(p.acceptedAt(at(10), usedBefore: false), isTrue);
+      expect(p.acceptedAt(at(24 * 400), usedBefore: false), isFalse);
+      expect(p.acceptedAt(at(24 * 400), usedBefore: true), isTrue);
+    });
+  });
+
+  test('usableAt: newest valid PIN; a used one-time PIN is skipped', () async {
+    final book = _book();
+    final now = DateTime.utc(2026, 12, 9, 7, 25);
+    expect(book.usableAt(now, const []), isNull);
+    await _issue(book, 'Anh Minh', '956481967'); // Duration 24 h from 07:00.
+    await book.add(
+      guestName: 'Chị Lan',
+      pin: '503215314',
+      type: PinType.oneTime,
+      startHourUtc: 499111,
+      durationHours: 0,
+      issuedAt: now,
+    );
+    expect(book.usableAt(now, const [])?.guestName, 'Chị Lan');
+    final log = await _unlocks(['503215314']);
+    expect(book.usableAt(now, log)?.guestName, 'Anh Minh');
+    expect(book.usableAt(DateTime.utc(2026, 12, 11), log), isNull);
+  });
+
+  test('simulated unlock is stamped with the given time', () async {
+    final mock = MockLockTransport();
+    final at = DateTime.utc(2026, 12, 14, 9, 41, 7);
+    mock.simulatePinUnlock('956481967', at: at);
+    final result = await syncLogs(mock);
+    expect(result.isValid, isTrue);
+    expect(result.records.last.timestampUtc, at.millisecondsSinceEpoch ~/ 1000);
+  });
 }
