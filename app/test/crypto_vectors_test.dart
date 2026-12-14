@@ -1,0 +1,197 @@
+// Byte-for-byte checks against TV4's shared vectors (SPEC §9, NFR-04).
+//
+// Reads the file in place so TV4 updates are picked up automatically.
+// Run from app/. Override the path with CRYPTO_VECTORS=/path/to/file.json.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_lock_owner/crypto/offline_pin.dart';
+import 'package:smart_lock_owner/logs/log_chain.dart';
+import 'package:smart_lock_owner/transport/lock_transport.dart';
+
+const _defaultPath = '../tests/vectors/crypto_vectors_v1.json';
+
+Map<String, dynamic> _loadVectors() {
+  final path = Platform.environment['CRYPTO_VECTORS'] ?? _defaultPath;
+  final file = File(path);
+  if (!file.existsSync()) {
+    fail(
+      'Missing $path (cwd ${Directory.current.path}). '
+      'Run flutter test from app/, or set CRYPTO_VECTORS.',
+    );
+  }
+  return jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+}
+
+Uint8List _bytes(String hex) => Uint8List.fromList([
+  for (var i = 0; i < hex.length; i += 2)
+    int.parse(hex.substring(i, i + 2), radix: 16),
+]);
+
+String _hex(List<int> b) =>
+    b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+
+/// Wraps raw 20-byte records in a RESP_LOGS payload (SPEC §3.3 metadata) so
+/// they go through the app's own parser.
+List<LogRecord> _records(List<String> hexRecords) {
+  final count = hexRecords.length;
+  final payload = Uint8List(LogPage.headerSize + count * LogRecord.size);
+  final firstId =
+      _bytes(hexRecords.first)[0] | _bytes(hexRecords.first)[1] << 8;
+  ByteData.sublistView(payload)
+    ..setUint16(0, count, Endian.little)
+    ..setUint8(2, count)
+    ..setUint16(3, firstId, Endian.little);
+  for (var i = 0; i < count; i++) {
+    payload.setAll(
+      LogPage.headerSize + i * LogRecord.size,
+      _bytes(hexRecords[i]),
+    );
+  }
+  return LogPage.fromPayload(payload, flags: 0).records;
+}
+
+void main() {
+  late Map<String, dynamic> v;
+  late Uint8List kPin;
+  late int deviceId;
+
+  setUpAll(() {
+    v = _loadVectors();
+    final hkdf = v['vector_01_hkdf_key_derivation'] as Map<String, dynamic>;
+    deviceId = hkdf['device_id'] as int;
+    kPin = deriveKPin(_bytes(hkdf['master_seed_hex'] as String), deviceId);
+  });
+
+  test('frozen config matches the app', () {
+    final c = v['frozen_config'] as Map<String, dynamic>;
+    expect(c['feistel_bits'], 30);
+    expect(c['feistel_rounds'], OfflinePinEngine.rounds);
+    expect(c['use_cycle_walking'], isTrue);
+    expect(c['enable_variance'], isFalse);
+    expect(c['auth_tag_bits'], 17);
+    expect(c['log_record_size'], LogRecord.size);
+    expect(c['logs_per_page'], LogPage.maxRecords);
+  });
+
+  test('vector_01: HKDF K_ENC, K_MAC, K_PIN', () {
+    final h = v['vector_01_hkdf_key_derivation'] as Map<String, dynamic>;
+    final seed = _bytes(h['master_seed_hex'] as String);
+    final salt = _bytes(h['salt_be_hex'] as String);
+    expect(salt, [
+      deviceId >> 24,
+      deviceId >> 16 & 0xff,
+      deviceId >> 8 & 0xff,
+      deviceId & 0xff,
+    ]);
+    Uint8List derive(String info, int length) =>
+        hkdfSha256(ikm: seed, salt: salt, info: info.codeUnits, length: length);
+    expect(_hex(derive('BLE_ENC_V1', 16)), h['k_enc_16b_hex']);
+    expect(_hex(derive('BLE_MAC_V1', 32)), h['k_mac_32b_hex']);
+    expect(_hex(kPin), h['k_pin_32b_hex']);
+  });
+
+  test('vectors 07–10: Time-PIN, cycle-walk steps, PinHash_8B', () {
+    final engine = OfflinePinEngine(kPin: kPin);
+    final names = v.keys.where((k) => k.contains('_offline_pin_')).toList();
+    expect(names, isNotEmpty);
+    for (final name in names) {
+      final p = v[name] as Map<String, dynamic>;
+      final type = PinType.values.firstWhere((t) => t.code == p['pin_type']);
+      final d = p['duration_hours'] as int;
+      final hour = p['start_hour_utc'] as int;
+      final id = p['device_id'] as int;
+      final walked = engine.encryptWithWalks(
+        deviceId: id,
+        startHourUtc: hour,
+        durationHours: d,
+        type: type,
+      );
+      final pin = engine.generateOfflinePin(
+        deviceId: id,
+        startHourUtc: hour,
+        durationHours: d,
+        type: type,
+      );
+      expect(pin, p['pin_code'], reason: name);
+      expect(walked.walks, p['cycle_walk_steps'], reason: name);
+      expect(_hex(pinHash8(kPin, pin)), p['pin_hash_8b_hex'], reason: name);
+      expect(
+        engine.decodeOfflinePin(deviceId: id, startHourUtc: hour, pin: pin),
+        (type: type, durationHours: d),
+        reason: name,
+      );
+    }
+  });
+
+  test('vector_04: blacklist targets the PinHash_8B of vector_07', () {
+    final b = v['vector_04_ble_cmd_blacklist_pin'] as Map<String, dynamic>;
+    final p =
+        v['vector_07_offline_pin_duration_45h_cycle_walk']
+            as Map<String, dynamic>;
+    expect(
+      _hex(pinHash8(kPin, p['pin_code'] as String)),
+      b['target_pin_hash_8b_hex'],
+    );
+  });
+
+  test('vector_12: 5-record hash chain from genesis, and the tamper case', () {
+    final c =
+        v['vector_12_audit_log_hash_chain_5_records'] as Map<String, dynamic>;
+    final rows = (c['records'] as List).cast<Map<String, dynamic>>();
+    final records = _records([
+      for (final r in rows) r['record_20b_hex'] as String,
+    ]);
+    for (var i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      expect(records[i].logId, r['log_id']);
+      expect(records[i].timestampUtc, r['timestamp_utc']);
+      expect(records[i].eventType, r['event_type']);
+      expect(records[i].resultCode, r['result_code']);
+      expect(_hex(records[i].pinShortId), r['pin_short_id_hex']);
+      expect(_hex(records[i].chainHash), r['chain_hash_8b_hex']);
+    }
+
+    final verifier = LogChainVerifier(
+      _bytes(c['genesis_anchor_hex'] as String),
+    );
+    records.forEach(verifier.add);
+    expect(verifier.isValid, isTrue);
+    expect(_hex(records.last.chainHash), c['final_chain_hash_hex']);
+
+    final t = c['tamper_case'] as Map<String, dynamic>;
+    final index = t['tampered_record_index'] as int;
+    final hexes = [for (final r in rows) r['record_20b_hex'] as String];
+    hexes[index] = t['tampered_record_20b_hex'] as String;
+    final tampered = LogChainVerifier(
+      _bytes(c['genesis_anchor_hex'] as String),
+    );
+    _records(hexes).forEach(tampered.add);
+    expect(tampered.isValid, t['expected_valid']);
+    expect(tampered.brokenIndexes, [t['expected_failing_index']]);
+  });
+
+  // Only the records: TV4 packs the 6-byte RESP_LOGS metadata as
+  // total_logs || start_idx || count || reserved, while SPEC §3.3 (which the
+  // app follows) says total_logs || returned_count || oldest_log_id ||
+  // reserved. Pending a team decision.
+  test('vector_05: 6-record page decodes and chains from genesis', () {
+    final p = v['vector_05_ble_get_logs_page_6x20b'] as Map<String, dynamic>;
+    final hexes = (p['records_20b_hex'] as List).cast<String>();
+    expect(hexes, hasLength(LogPage.maxRecords));
+    final records = _records(hexes);
+    final verifier = LogChainVerifier(genesisChainHash);
+    records.forEach(verifier.add);
+    expect(verifier.isValid, isTrue);
+    expect(records.map((r) => r.logId), [1, 2, 3, 4, 5, 6]);
+
+    final plaintext = _bytes(
+      (p['resp_logs_page_6_records'] as Map)['plaintext_hex'] as String,
+    );
+    expect(plaintext.sublist(LogPage.headerSize), [
+      for (final h in hexes) ..._bytes(h),
+    ]);
+  });
+}

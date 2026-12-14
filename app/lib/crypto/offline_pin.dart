@@ -48,6 +48,16 @@ Uint8List deriveKPin(Uint8List masterSeed, int deviceId) {
   );
 }
 
+/// `PinHash_8B = SHA-256(K_PIN || uint32_BE(C))[0..7]` (SPEC §2.3), where
+/// [pin] is the 9-digit code. `pin_short_id` is its first 4 bytes.
+Uint8List pinHash8(Uint8List kPin, String pin) {
+  if (!RegExp(r'^[0-9]{9}$').hasMatch(pin)) {
+    throw ArgumentError.value(pin, 'pin', 'must be 9 digits');
+  }
+  final digest = sha256.convert([...kPin, ..._be32(int.parse(pin), 'pin')]);
+  return Uint8List.fromList(digest.bytes.sublist(0, 8));
+}
+
 /// `T = floor(unix_utc_seconds / 3600)`.
 int hourFromUtc(DateTime time) {
   if (!time.isUtc) throw ArgumentError.value(time, 'time', 'must be UTC');
