@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -71,6 +72,7 @@ MockLockTransport _mockWithFixedSeed({
 OwnerApp _buildApp({
   required LockTransport transport,
   required SecretStore secrets,
+  GuestStorage? guestStorage,
 }) {
   final kPin = deriveKPin(
     MockLockTransport.demoMasterSeed,
@@ -80,13 +82,120 @@ OwnerApp _buildApp({
     transport: transport,
     pinEngine: OfflinePinEngine(kPin: kPin),
     deviceId: MockLockTransport.demoDeviceId,
-    guestBook: GuestBook(kPin: kPin, storage: MemoryGuestStorage()),
+    guestBook: GuestBook(
+      kPin: kPin,
+      storage: guestStorage ?? MemoryGuestStorage(),
+    ),
     credentialStore: CredentialStore(secrets),
     clock: () => DateTime.utc(2026, 12, 9, 7, 25),
   );
 }
 
+/// Guest storage whose reads wait until [release] is called.
+final class _GatedGuestStorage implements GuestStorage {
+  _GatedGuestStorage(this.data);
+  String? data;
+  final _gate = Completer<void>();
+  int reads = 0;
+
+  void release() => _gate.complete();
+
+  @override
+  Future<String?> read() async {
+    reads++;
+    await _gate.future;
+    return data;
+  }
+
+  @override
+  Future<void> write(String data) async => this.data = data;
+}
+
+/// Pairs the SETUP-mode mock lock from the Pairing tab, using its OLED
+/// passkey.
+Future<void> _pairViaUi(WidgetTester tester) async {
+  await tester.tap(find.byIcon(Icons.bluetooth_rounded));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('scan-locks')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('lock-24:6F:28:A1:B2:C3')));
+  await tester.pumpAndSettle();
+  final scrollable = find
+      .descendant(
+        of: find.byType(PairingScreen),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+  final field = find.byKey(const ValueKey('pairing-passkey'));
+  await tester.scrollUntilVisible(field, 100, scrollable: scrollable);
+  await tester.enterText(field, '482915');
+  final submit = find.byKey(const ValueKey('pair-submit'));
+  await tester.scrollUntilVisible(submit, 100, scrollable: scrollable);
+  await tester.tap(submit);
+}
+
+Future<void> _issuePinInUi(WidgetTester tester, String guest) async {
+  await tester.tap(find.byIcon(Icons.dialpad_rounded));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byKey(const ValueKey('guest-name')), guest);
+  final gen = find.byIcon(Icons.password_rounded);
+  await tester.scrollUntilVisible(
+    gen,
+    100,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.tap(gen);
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('after pairing, the app switches only once the guest book '
+      'has loaded; nothing issued afterwards is lost', (tester) async {
+    tester.view.physicalSize = const Size(360, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final kPin = deriveKPin(
+      MockLockTransport.demoMasterSeed,
+      MockLockTransport.demoDeviceId,
+    );
+    final saved = MemoryGuestStorage();
+    await GuestBook(kPin: kPin, storage: saved).add(
+      guestName: 'Khách Cũ',
+      pin: '956481967',
+      type: PinType.duration,
+      startHourUtc: 499111,
+      durationHours: 24,
+      issuedAt: DateTime.utc(2026, 12, 9, 7),
+    );
+    final storage = _GatedGuestStorage(saved.data);
+    await tester.pumpWidget(
+      _buildApp(
+        transport: _mockWithFixedSeed(),
+        secrets: MemorySecretStore(),
+        guestStorage: storage,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _pairViaUi(tester);
+    await tester.pumpAndSettle();
+    expect(storage.reads, 1); // The paired book is loading...
+    expect(find.text('Ghép đôi thành công'), findsOneWidget);
+    expect(find.text('Mô phỏng'), findsOneWidget); // ...so no switch yet.
+
+    storage.release();
+    await tester.pumpAndSettle();
+    expect(find.text('Đã ghép đôi'), findsOneWidget);
+
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    await _issuePinInUi(tester, 'Khách Mới');
+    final names = (jsonDecode(storage.data!) as List)
+        .map((e) => (e as Map)['guest'])
+        .toList();
+    expect(names, ['Khách Cũ', 'Khách Mới']);
+  });
+
   group('ProvisionSeed (RESP_PROVISION_SEED 0x81)', () {
     test('parses 52-byte payload in little-endian and redacts secrets', () {
       final nonce = Uint8List.fromList(List.generate(16, (i) => 0x50 + i));
@@ -108,7 +217,10 @@ void main() {
       final text = '$parsed';
       expect(text, contains('12345678'));
       expect(text, contains('<redacted>'));
-      for (final form in [..._secretForms(_fixedSeed), ..._secretForms(nonce)]) {
+      for (final form in [
+        ..._secretForms(_fixedSeed),
+        ..._secretForms(nonce),
+      ]) {
         expect(text, isNot(contains(form)));
       }
     });
@@ -125,101 +237,110 @@ void main() {
   });
 
   group('PairingService + MockLockTransport', () {
-    test('scans, verifies 6-digit passkey, receives seed and persists', () async {
-      final transport = _mockWithFixedSeed();
-      final secrets = MemorySecretStore();
-      final store = CredentialStore(secrets);
-      final service = PairingService(
-        transport: transport,
-        credentialStore: store,
-      );
-
-      final locks = await service.scanLocks();
-      expect(locks, hasLength(2));
-      expect(locks.first.inSetupMode, isTrue);
-      expect(locks.last.inSetupMode, isFalse);
-
-      final result = await service.pairLock(
-        lock: locks.first,
-        passkey: '482915',
-      );
-      expect(result.deviceId, _fixedDeviceId);
-      expect(result.deviceIdHex, '28A1B2C3');
-      for (final form in _secretForms(_fixedSeed)) {
-        expect('$result', isNot(contains(form)));
-      }
-
-      // Saved in secure storage and loads cleanly on next startup.
-      final stored = await store.load();
-      expect(stored, isNotNull);
-      expect(stored!.deviceId, _fixedDeviceId);
-      expect(stored.masterSeed, _fixedSeed);
-
-      final setup = await loadAppSetup(
-        secrets: secrets,
-        guestFile: MemoryGuestStorage(),
-      );
-      expect(setup.simulation, isFalse);
-      expect(setup.deviceId, _fixedDeviceId);
-
-      // Lock transitioned out of SETUP mode after pairing committed.
-      final rescan = await service.scanLocks();
-      expect(rescan.first.inSetupMode, isFalse);
-    });
-
-    test('rejects wrong or malformed passkey without saving anything', () async {
-      final transport = _mockWithFixedSeed();
-      final secrets = MemorySecretStore();
-      final store = CredentialStore(secrets);
-      final service = PairingService(
-        transport: transport,
-        credentialStore: store,
-      );
-      final lock = (await service.scanLocks()).first;
-
-      for (final bad in ['', '12345', '1234567', 'abcdef', '000000']) {
-        await expectLater(
-          service.pairLock(lock: lock, passkey: bad),
-          throwsA(
-            isA<ProvisioningException>().having(
-              (e) => e.failure,
-              'failure',
-              ProvisioningFailure.invalidPasskey,
-            ),
-          ),
-          reason: 'passkey "$bad"',
+    test(
+      'scans, verifies 6-digit passkey, receives seed and persists',
+      () async {
+        final transport = _mockWithFixedSeed();
+        final secrets = MemorySecretStore();
+        final store = CredentialStore(secrets);
+        final service = PairingService(
+          transport: transport,
+          credentialStore: store,
         );
-      }
-      expect(await store.load(), isNull);
-    });
 
-    test('rejects lock not in SETUP mode with ERR_INVALID_STATE (0x05)', () async {
-      final transport = _mockWithFixedSeed();
-      final secrets = MemorySecretStore();
-      final service = PairingService(
-        transport: transport,
-        credentialStore: CredentialStore(secrets),
-      );
-      final alreadyPaired = (await service.scanLocks()).last;
+        final locks = await service.scanLocks();
+        expect(locks, hasLength(2));
+        expect(locks.first.inSetupMode, isTrue);
+        expect(locks.last.inSetupMode, isFalse);
 
-      await expectLater(
-        service.pairLock(lock: alreadyPaired, passkey: '193847'),
-        throwsA(
-          isA<ProvisioningException>()
-              .having(
+        final result = await service.pairLock(
+          lock: locks.first,
+          passkey: '482915',
+        );
+        expect(result.deviceId, _fixedDeviceId);
+        expect(result.deviceIdHex, '28A1B2C3');
+        for (final form in _secretForms(_fixedSeed)) {
+          expect('$result', isNot(contains(form)));
+        }
+
+        // Saved in secure storage and loads cleanly on next startup.
+        final stored = await store.load();
+        expect(stored, isNotNull);
+        expect(stored!.deviceId, _fixedDeviceId);
+        expect(stored.masterSeed, _fixedSeed);
+
+        final setup = await loadAppSetup(
+          secrets: secrets,
+          guestFile: MemoryGuestStorage(),
+        );
+        expect(setup.simulation, isFalse);
+        expect(setup.deviceId, _fixedDeviceId);
+
+        // Lock transitioned out of SETUP mode after pairing committed.
+        final rescan = await service.scanLocks();
+        expect(rescan.first.inSetupMode, isFalse);
+      },
+    );
+
+    test(
+      'rejects wrong or malformed passkey without saving anything',
+      () async {
+        final transport = _mockWithFixedSeed();
+        final secrets = MemorySecretStore();
+        final store = CredentialStore(secrets);
+        final service = PairingService(
+          transport: transport,
+          credentialStore: store,
+        );
+        final lock = (await service.scanLocks()).first;
+
+        for (final bad in ['', '12345', '1234567', 'abcdef', '000000']) {
+          await expectLater(
+            service.pairLock(lock: lock, passkey: bad),
+            throwsA(
+              isA<ProvisioningException>().having(
                 (e) => e.failure,
                 'failure',
-                ProvisioningFailure.invalidState,
-              )
-              .having(
-                (e) => e.protocolErrorCode,
-                'protocolErrorCode',
-                BleErrorCode.invalidState,
+                ProvisioningFailure.invalidPasskey,
               ),
-        ),
-      );
-      expect(await CredentialStore(secrets).load(), isNull);
-    });
+            ),
+            reason: 'passkey "$bad"',
+          );
+        }
+        expect(await store.load(), isNull);
+      },
+    );
+
+    test(
+      'rejects lock not in SETUP mode with ERR_INVALID_STATE (0x05)',
+      () async {
+        final transport = _mockWithFixedSeed();
+        final secrets = MemorySecretStore();
+        final service = PairingService(
+          transport: transport,
+          credentialStore: CredentialStore(secrets),
+        );
+        final alreadyPaired = (await service.scanLocks()).last;
+
+        await expectLater(
+          service.pairLock(lock: alreadyPaired, passkey: '193847'),
+          throwsA(
+            isA<ProvisioningException>()
+                .having(
+                  (e) => e.failure,
+                  'failure',
+                  ProvisioningFailure.invalidState,
+                )
+                .having(
+                  (e) => e.protocolErrorCode,
+                  'protocolErrorCode',
+                  BleErrorCode.invalidState,
+                ),
+          ),
+        );
+        expect(await CredentialStore(secrets).load(), isNull);
+      },
+    );
 
     test('reports storage failure and keeps lock pairable for retry', () async {
       final transport = _mockWithFixedSeed();
@@ -367,14 +488,13 @@ void main() {
         await tester.pumpAndSettle();
 
         final expectedPin =
-            OfflinePinEngine(
-              kPin: deriveKPin(_fixedSeed, _fixedDeviceId),
-            ).generateOfflinePin(
-              deviceId: _fixedDeviceId,
-              startHourUtc: 499111,
-              durationHours: 24,
-              type: PinType.duration,
-            );
+            OfflinePinEngine(kPin: deriveKPin(_fixedSeed, _fixedDeviceId))
+                .generateOfflinePin(
+                  deviceId: _fixedDeviceId,
+                  startHourUtc: 499111,
+                  durationHours: 24,
+                  type: PinType.duration,
+                );
         final grouped =
             '${expectedPin.substring(0, 3)} '
             '${expectedPin.substring(3, 6)} '

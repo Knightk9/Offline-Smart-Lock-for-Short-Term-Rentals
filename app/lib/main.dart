@@ -187,10 +187,13 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  void _onPaired(PairingResult result) {
+  /// Switches to the paired lock only once its guest book has loaded, so a
+  /// PIN issued right after pairing cannot be wiped by a late `load()`.
+  Future<void> _onPaired(PairingResult result) async {
     final kPin = result.credentials.kPin;
     final nextBook = GuestBook(kPin: kPin, storage: _guestBook.storage);
-    nextBook.load();
+    await nextBook.load();
+    if (!mounted) return;
     setState(() {
       _simulation = false;
       _deviceId = result.deviceId;
