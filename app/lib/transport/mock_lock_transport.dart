@@ -63,8 +63,8 @@ final class MockLockTransport implements LockTransport {
     final payload = Uint8List(LogPage.headerSize + count * LogRecord.size);
     ByteData.sublistView(payload)
       ..setUint16(0, _records.length, Endian.little)
-      ..setUint8(2, count)
-      ..setUint16(3, _oldestLogId, Endian.little);
+      ..setUint16(2, startIdx, Endian.little)
+      ..setUint8(4, count); // [5] reserved = 0.
     for (var i = 0; i < count; i++) {
       payload.setAll(
         LogPage.headerSize + i * LogRecord.size,

@@ -26,14 +26,18 @@ final class LockHello {
       Uint8List.sublistView(payload, 18).asUnmodifiableView();
 }
 
-/// RESP_LOGS. HAS_MORE belongs to the frame flags, outside the 6-byte metadata.
+/// RESP_LOGS. Metadata follows the firmware (`sl_ble_proto.c`) and TV4's
+/// vector_05: `total_logs u16 | start_idx u16 | count u8 | reserved u8`, all
+/// little-endian. SPEC §3.3 still lists `returned_count | oldest_log_id`;
+/// pending a team decision (old parser kept in app/backup/, not committed).
+/// HAS_MORE belongs to the frame flags, outside the 6-byte metadata.
 final class LogPage {
   static const maxRecords = 6;
   static const capacity = 200;
   static const headerSize = 6;
   static const hasMoreFlag = 0x04;
 
-  const LogPage._(this.totalLogs, this.oldestLogId, this.records, this.hasMore);
+  const LogPage._(this.totalLogs, this.startIdx, this.records, this.hasMore);
 
   factory LogPage.fromPayload(Uint8List bytes, {required int flags}) {
     final hasMore = flags & hasMoreFlag != 0;
@@ -42,12 +46,13 @@ final class LogPage {
     }
     final data = ByteData.sublistView(bytes);
     final totalLogs = data.getUint16(0, Endian.little);
-    final count = data.getUint8(2);
-    final oldestLogId = data.getUint16(3, Endian.little);
+    final startIdx = data.getUint16(2, Endian.little);
+    final count = data.getUint8(4);
+    final end = startIdx + count;
     if (totalLogs > capacity ||
         count > maxRecords ||
-        count > totalLogs ||
-        (hasMore && (count == 0 || count == totalLogs)) ||
+        end > totalLogs ||
+        (hasMore && (count == 0 || end == totalLogs)) ||
         bytes.length != headerSize + count * LogRecord.size) {
       throw const FormatException('Invalid RESP_LOGS page');
     }
@@ -55,19 +60,16 @@ final class LogPage {
       final offset = headerSize + i * LogRecord.size;
       return LogRecord._(bytes.sublist(offset, offset + LogRecord.size));
     });
-    return LogPage._(
-      totalLogs,
-      oldestLogId,
-      List.unmodifiable(records),
-      hasMore,
-    );
+    return LogPage._(totalLogs, startIdx, List.unmodifiable(records), hasMore);
   }
 
   final int totalLogs;
-  final int oldestLogId;
+
+  /// Echo of the request's start index, counted from the oldest retained record.
+  final int startIdx;
   final List<LogRecord> records;
   final bool hasMore;
-  int get returnedCount => records.length;
+  int get count => records.length;
 }
 
 /// Keep the original bytes for subsequent chain verification (SPEC §4).

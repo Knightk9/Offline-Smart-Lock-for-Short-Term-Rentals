@@ -38,12 +38,10 @@ String _hex(List<int> b) =>
 List<LogRecord> _records(List<String> hexRecords) {
   final count = hexRecords.length;
   final payload = Uint8List(LogPage.headerSize + count * LogRecord.size);
-  final firstId =
-      _bytes(hexRecords.first)[0] | _bytes(hexRecords.first)[1] << 8;
   ByteData.sublistView(payload)
-    ..setUint16(0, count, Endian.little)
-    ..setUint8(2, count)
-    ..setUint16(3, firstId, Endian.little);
+    ..setUint16(0, count, Endian.little) // total_logs
+    ..setUint16(2, 0, Endian.little) // start_idx
+    ..setUint8(4, count);
   for (var i = 0; i < count; i++) {
     payload.setAll(
       LogPage.headerSize + i * LogRecord.size,
@@ -173,10 +171,8 @@ void main() {
     expect(tampered.brokenIndexes, [t['expected_failing_index']]);
   });
 
-  // Only the records: TV4 packs the 6-byte RESP_LOGS metadata as
-  // total_logs || start_idx || count || reserved, while SPEC §3.3 (which the
-  // app follows) says total_logs || returned_count || oldest_log_id ||
-  // reserved. Pending a team decision.
+  // Metadata total_logs || start_idx || count || reserved, as in TV4's vector
+  // and the firmware; SPEC §3.3 still says otherwise (pending team decision).
   test('vector_05: 6-record page decodes and chains from genesis', () {
     final p = v['vector_05_ble_get_logs_page_6x20b'] as Map<String, dynamic>;
     final hexes = (p['records_20b_hex'] as List).cast<String>();
@@ -193,5 +189,15 @@ void main() {
     expect(plaintext.sublist(LogPage.headerSize), [
       for (final h in hexes) ..._bytes(h),
     ]);
+
+    final flags = _bytes(
+      (p['resp_logs_page_6_records'] as Map)['header_hex'] as String,
+    )[2];
+    final page = LogPage.fromPayload(plaintext, flags: flags);
+    expect(page.totalLogs, 12);
+    expect(page.startIdx, 0);
+    expect(page.count, 6);
+    expect(page.hasMore, isTrue);
+    expect(page.records.map((r) => r.raw), records.map((r) => r.raw));
   });
 }

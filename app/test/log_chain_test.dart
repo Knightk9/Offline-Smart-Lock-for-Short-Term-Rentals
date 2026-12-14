@@ -20,12 +20,12 @@ final class _SpyTransport implements LockTransport {
   Future<LogPage> getLogs(int startIdx, int maxCount) async {
     starts.add(startIdx);
     final page = await inner.getLogs(startIdx, maxCount);
-    final payload = Uint8List(LogPage.headerSize + page.returnedCount * 20);
+    final payload = Uint8List(LogPage.headerSize + page.count * 20);
     ByteData.sublistView(payload)
       ..setUint16(0, page.totalLogs, Endian.little)
-      ..setUint8(2, page.returnedCount)
-      ..setUint16(3, page.oldestLogId, Endian.little);
-    for (var i = 0; i < page.returnedCount; i++) {
+      ..setUint16(2, page.startIdx, Endian.little)
+      ..setUint8(4, page.count);
+    for (var i = 0; i < page.count; i++) {
       payload.setAll(6 + i * 20, page.records[i].raw);
     }
     final out = rewrite?.call(starts.length - 1, payload) ?? payload;
@@ -72,7 +72,7 @@ void main() {
     expect(result.isValid, isTrue);
   });
 
-  test('50 logs: 9 pages, start_idx advances by returned_count', () async {
+  test('50 logs: 9 pages, start_idx advances by count', () async {
     final spy = _SpyTransport(MockLockTransport(eventCount: 50));
     final result = await syncLogs(spy);
     expect(spy.starts, [0, 6, 12, 18, 24, 30, 36, 42, 48]);
@@ -84,7 +84,6 @@ void main() {
     final mock = MockLockTransport(eventCount: 201);
     final result = await syncLogs(mock);
     expect(result.records, hasLength(200));
-    expect(result.oldestLogId, 1);
     expect(result.records.first.logId, 1);
     expect(result.isValid, isTrue);
 
@@ -143,6 +142,17 @@ void main() {
       MockLockTransport(eventCount: 20),
       rewrite: (call, payload) {
         if (call == 2) payload[0] = 21; // total_logs grows.
+        return payload;
+      },
+    );
+    await expectLater(syncLogs(spy), throwsA(isA<LogSyncException>()));
+  });
+
+  test('a page echoing the wrong start_idx is rejected', () async {
+    final spy = _SpyTransport(
+      MockLockTransport(eventCount: 20),
+      rewrite: (call, payload) {
+        if (call == 1) payload[2] = 0; // Lock replays page 0 as page 1.
         return payload;
       },
     );

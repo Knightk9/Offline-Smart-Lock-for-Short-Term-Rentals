@@ -24,12 +24,13 @@ void main() {
   );
 
   test('RESP_LOGS decodes 6-byte metadata and 20-byte records in LE', () {
+    // total_logs = 3, start_idx = 1, count = 1, reserved = 0.
     final payload = Uint8List.fromList([
-      2,
+      3,
       0,
       1,
-      0x34,
-      0x12,
+      0,
+      1,
       0,
       0x34,
       0x12,
@@ -53,9 +54,9 @@ void main() {
       8,
     ]);
     final page = LogPage.fromPayload(payload, flags: 0x07);
-    expect(page.totalLogs, 2);
-    expect(page.oldestLogId, 0x1234);
-    expect(page.returnedCount, 1);
+    expect(page.totalLogs, 3);
+    expect(page.startIdx, 1);
+    expect(page.count, 1);
     expect(page.hasMore, isTrue);
     final record = page.records.single;
     expect(record.raw, payload.sublist(6));
@@ -70,9 +71,11 @@ void main() {
   test('rejects truncated or oversized pages and non-progressing HAS_MORE', () {
     for (final payload in [
       Uint8List(5),
-      Uint8List(6 + 19)..setAll(0, [1, 0, 1]),
-      Uint8List(6 + 7 * 20)..setAll(0, [7, 0, 7]),
+      Uint8List(6 + 19)..setAll(0, [1, 0, 0, 0, 1]),
+      Uint8List(6 + 7 * 20)..setAll(0, [7, 0, 0, 0, 7]),
       Uint8List(6)..[0] = 1,
+      // start_idx + count runs past total_logs.
+      Uint8List(6 + 20)..setAll(0, [1, 0, 1, 0, 1]),
     ]) {
       expect(
         () => LogPage.fromPayload(payload, flags: 0x07),
@@ -89,13 +92,14 @@ void main() {
       for (var i = 0; i < 9; i++) {
         final page = await transport.getLogs(ids.length, 6);
         expect(page.totalLogs, 50);
-        expect(page.returnedCount, i == 8 ? 2 : 6);
+        expect(page.startIdx, ids.length);
+        expect(page.count, i == 8 ? 2 : 6);
         expect(page.hasMore, i < 8);
         ids.addAll(page.records.map((record) => record.logId));
       }
       expect(ids, List.generate(50, (i) => i));
       final small = await transport.getLogs(1, 2);
-      expect(small.returnedCount, 2);
+      expect(small.count, 2);
       expect(small.records.first.pinShortId, [0x0e, 0x0f, 0, 0]);
     },
   );
@@ -115,7 +119,7 @@ void main() {
     ]);
     final page = await transport.getLogs(0, 6);
     expect(page.totalLogs, 200);
-    expect(page.oldestLogId, 1);
+    expect(page.startIdx, 0);
     expect(page.records.first.logId, 1);
     expect((await transport.getLogs(199, 6)).records.single.logId, 200);
   });

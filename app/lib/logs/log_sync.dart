@@ -16,13 +16,11 @@ final class LogSyncException implements Exception {
 final class LogSyncResult {
   const LogSyncResult._({
     required this.anchorChainHash,
-    required this.oldestLogId,
     required this.records,
     required this.brokenIndexes,
   });
 
   final Uint8List anchorChainHash;
-  final int oldestLogId;
   final List<LogRecord> records;
 
   /// Indexes into [records] whose `chain_hash` does not match.
@@ -32,8 +30,8 @@ final class LogSyncResult {
 }
 
 /// Reads the whole log (SPEC §4): `RESP_NONCE` for the anchor, then
-/// `RESP_LOGS` from `start_idx = 0`, advancing by `returned_count` until
-/// `HAS_MORE` is clear. The hash chain runs across page boundaries.
+/// `RESP_LOGS` from `start_idx = 0`, advancing by `count` until `HAS_MORE`
+/// is clear. Each page must echo the requested `start_idx`. The hash chain runs across page boundaries.
 Future<LogSyncResult> syncLogs(LockTransport transport) async {
   final hello = await transport.hello();
   final anchor = Uint8List.fromList(hello.anchorChainHash);
@@ -41,15 +39,17 @@ Future<LogSyncResult> syncLogs(LockTransport transport) async {
   final records = <LogRecord>[];
 
   int? total;
-  int? oldest;
   while (true) {
-    final page = await transport.getLogs(records.length, LogPage.maxRecords);
+    final start = records.length;
+    final page = await transport.getLogs(start, LogPage.maxRecords);
     total ??= page.totalLogs;
-    oldest ??= page.oldestLogId;
-    if (page.totalLogs != total || page.oldestLogId != oldest) {
+    if (page.totalLogs != total) {
       throw const LogSyncException('Log changed during sync');
     }
-    if (records.length + page.returnedCount > total) {
+    if (page.startIdx != start) {
+      throw const LogSyncException('Page start_idx does not match request');
+    }
+    if (records.length + page.count > total) {
       throw const LogSyncException('More records than total_logs');
     }
     for (final record in page.records) {
@@ -64,7 +64,6 @@ Future<LogSyncResult> syncLogs(LockTransport transport) async {
 
   return LogSyncResult._(
     anchorChainHash: anchor.asUnmodifiableView(),
-    oldestLogId: oldest,
     records: List.unmodifiable(records),
     brokenIndexes: verifier.brokenIndexes,
   );
