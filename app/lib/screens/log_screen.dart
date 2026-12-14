@@ -5,8 +5,13 @@ import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
 
 class LogScreen extends StatefulWidget {
-  const LogScreen({super.key, required this.transport});
+  const LogScreen({
+    super.key,
+    required this.transport,
+    this.clock = DateTime.now,
+  });
   final LockTransport transport;
+  final DateTime Function() clock;
 
   @override
   State<LogScreen> createState() => _LogScreenState();
@@ -16,26 +21,76 @@ class _LogScreenState extends State<LogScreen> {
   static const _pageSize = LogPage.maxRecords;
 
   int _start = 0;
-  late Future<LogSyncResult> _sync = _load();
+  LogSyncResult? _result;
+  DateTime? _syncedAt;
+  bool _syncing = true;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _run(announce: false);
+  }
+
+  /// User-triggered sync: ignored while one is already running.
+  void _sync({bool announce = true}) {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    _run(announce: announce);
+  }
 
   /// Syncs the whole log, then opens the page of the first broken record.
-  Future<LogSyncResult> _load() async {
-    final result = await syncLogs(widget.transport);
-    if (mounted) {
+  /// Keeps the previous result on screen until the new one arrives.
+  Future<void> _run({required bool announce}) async {
+    try {
+      final result = await syncLogs(widget.transport);
+      if (!mounted) return;
+      final at = widget.clock();
       setState(() {
+        _result = result;
+        _syncedAt = at;
+        _failed = false;
+        _syncing = false;
         _start = result.isValid
             ? 0
             : result.brokenIndexes.first ~/ _pageSize * _pageSize;
       });
+      if (announce) _toast(_syncedText(result, at));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _failed = true;
+        _syncing = false;
+      });
+      if (announce || _result != null) {
+        _toast(
+          'Đồng bộ thất bại. Kiểm tra kết nối với khóa rồi thử lại.',
+          error: true,
+        );
+      }
     }
-    return result;
   }
 
-  void _resync() {
-    final sync = _load();
-    setState(() {
-      _sync = sync;
-    });
+  void _toast(String message, {bool error = false}) {
+    final colors = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: error ? TextStyle(color: colors.onError) : null,
+          ),
+          backgroundColor: error ? colors.error : null,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  static String _syncedText(LogSyncResult result, DateTime at) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return 'Đã đồng bộ ${result.records.length} bản ghi lúc '
+        '${two(at.hour)}:${two(at.minute)}';
   }
 
   MockLockTransport? get _mock {
@@ -47,190 +102,206 @@ class _LogScreenState extends State<LogScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return FutureBuilder<LogSyncResult>(
-      future: _sync,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final result = snapshot.data;
-        if (result == null) {
-          return Center(
+    final result = _result;
+    if (result == null) {
+      if (!_failed) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Card(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.sync_problem_rounded,
-                        size: 40,
-                        color: colors.error,
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Không đồng bộ được nhật ký.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton.tonal(
-                        onPressed: _resync,
-                        child: const Text('Thử lại'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        }
-        final records = result.records;
-        final start = _start.clamp(0, records.length);
-        final end = (start + _pageSize).clamp(0, records.length);
-        final broken = result.brokenIndexes.toSet();
-        final mock = _mock;
-        return Column(
-          children: [
-            Expanded(
-              child: ListView(
-                key: ValueKey(start),
-                padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Nhật ký',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      IconButton.filledTonal(
-                        tooltip: 'Đồng bộ',
-                        onPressed: _resync,
-                        style: IconButton.styleFrom(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        icon: const Icon(Icons.sync_rounded),
-                      ),
-                    ],
+                  Icon(
+                    Icons.sync_problem_rounded,
+                    size: 40,
+                    color: colors.error,
                   ),
                   const SizedBox(height: 16),
-                  _VerifyBanner(result),
-                  if (mock != null) ...[
-                    const SizedBox(height: 16),
-                    _DemoControls(
-                      tampered: mock.isTampered,
-                      onTamper: records.isEmpty
-                          ? null
-                          : () {
-                              mock.simulateTamper();
-                              _resync();
-                            },
-                      onRestore: () {
-                        mock.restore();
-                        _resync();
-                      },
-                    ),
-                  ],
+                  Text(
+                    'Không đồng bộ được nhật ký.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 16),
-                  if (records.isEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.inbox_outlined,
-                              size: 40,
-                              color: colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Chưa có sự kiện.',
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  else
-                    Card(
-                      child: Column(
-                        children: [
-                          for (var i = start; i < end; i++) ...[
-                            if (i > start)
-                              Divider(
-                                height: 1,
-                                indent: 16,
-                                endIndent: 16,
-                                color: colors.outlineVariant,
-                              ),
-                            _LogTile(
-                              records[i],
-                              broken: broken.contains(i),
-                              key: ValueKey('log-$i'),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
+                  FilledButton.tonal(
+                    onPressed: _syncing ? null : _sync,
+                    child: _syncing
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Thử lại'),
+                  ),
                 ],
               ),
             ),
-            if (records.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 8,
+          ),
+        ),
+      );
+    }
+    final records = result.records;
+    final start = _start.clamp(0, records.length);
+    final end = (start + _pageSize).clamp(0, records.length);
+    final broken = result.brokenIndexes.toSet();
+    final mock = _mock;
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            key: ValueKey(start),
+            padding: const EdgeInsets.all(16),
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Nhật ký',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: colors.outlineVariant),
+                  IconButton.filledTonal(
+                    key: const ValueKey('sync'),
+                    tooltip: 'Đồng bộ',
+                    onPressed: _syncing ? null : _sync,
+                    style: IconButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    icon: _syncing
+                        ? const SizedBox.square(
+                            key: ValueKey('sync-progress'),
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      IconButton(
-                        tooltip: 'Trang trước',
-                        onPressed: start == 0
-                            ? null
-                            : () => setState(() => _start = start - _pageSize),
-                        icon: const Icon(Icons.chevron_left),
-                      ),
-                      Text(
-                        '${start + 1}–$end / ${records.length}',
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Trang sau',
-                        onPressed: end < records.length
-                            ? () => setState(() => _start = end)
-                            : null,
-                        icon: const Icon(Icons.chevron_right),
-                      ),
-                    ],
+                ],
+              ),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _syncing ? 'Đang đồng bộ…' : _syncedText(result, _syncedAt!),
+                  key: const ValueKey('sync-status'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
               ),
-          ],
-        );
-      },
+              const SizedBox(height: 16),
+              _VerifyBanner(result),
+              if (mock != null) ...[
+                const SizedBox(height: 16),
+                _DemoControls(
+                  tampered: mock.isTampered,
+                  onTamper: records.isEmpty || _syncing
+                      ? null
+                      : () {
+                          mock.simulateTamper();
+                          _sync(announce: false);
+                        },
+                  onRestore: _syncing
+                      ? null
+                      : () {
+                          mock.restore();
+                          _sync(announce: false);
+                        },
+                ),
+              ],
+              const SizedBox(height: 16),
+              if (records.isEmpty)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.inbox_outlined,
+                          size: 40,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Chưa có sự kiện.',
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Card(
+                  child: Column(
+                    children: [
+                      for (var i = start; i < end; i++) ...[
+                        if (i > start)
+                          Divider(
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                            color: colors.outlineVariant,
+                          ),
+                        _LogTile(
+                          records[i],
+                          broken: broken.contains(i),
+                          key: ValueKey('log-$i'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (records.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: colors.outlineVariant),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    tooltip: 'Trang trước',
+                    onPressed: start == 0
+                        ? null
+                        : () => setState(() => _start = start - _pageSize),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Text(
+                    '${start + 1}–$end / ${records.length}',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Trang sau',
+                    onPressed: end < records.length
+                        ? () => setState(() => _start = end)
+                        : null,
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -305,7 +376,7 @@ class _DemoControls extends StatelessWidget {
   });
   final bool tampered;
   final VoidCallback? onTamper;
-  final VoidCallback onRestore;
+  final VoidCallback? onRestore;
 
   @override
   Widget build(BuildContext context) {

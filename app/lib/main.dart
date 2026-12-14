@@ -8,7 +8,7 @@ import 'transport/mock_lock_transport.dart';
 
 void main() => runApp(
   OwnerApp(
-    transport: MockLockTransport(),
+    transport: MockLockTransport(latency: const Duration(milliseconds: 500)),
     pinEngine: OfflinePinEngine(
       kPin: deriveKPin(
         MockLockTransport.demoMasterSeed,
@@ -114,6 +114,7 @@ class OwnerApp extends StatelessWidget {
       themeMode: ThemeMode.system,
       home: _Home(
         transport: transport,
+        clock: clock,
         pin: PinScreen(engine: pinEngine, deviceId: deviceId, clock: clock),
       ),
     );
@@ -121,8 +122,13 @@ class OwnerApp extends StatelessWidget {
 }
 
 class _Home extends StatefulWidget {
-  const _Home({required this.transport, required this.pin});
+  const _Home({
+    required this.transport,
+    required this.clock,
+    required this.pin,
+  });
   final LockTransport transport;
+  final DateTime Function() clock;
   final PinScreen pin;
 
   @override
@@ -170,7 +176,7 @@ class _HomeState extends State<_Home> {
               index: _tab,
               children: [
                 widget.pin,
-                LogScreen(transport: widget.transport),
+                LogScreen(transport: widget.transport, clock: widget.clock),
               ],
             ),
           ),

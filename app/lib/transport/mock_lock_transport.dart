@@ -11,7 +11,8 @@ final class MockLockTransport implements LockTransport {
   static Uint8List get demoMasterSeed =>
       Uint8List.fromList(List.generate(32, (i) => i));
 
-  MockLockTransport({int eventCount = 8}) {
+  /// [latency] fakes the BLE round trip once per sync (on `hello`).
+  MockLockTransport({int eventCount = 8, this.latency = Duration.zero}) {
     RangeError.checkValueInInterval(eventCount, 0, 0x10000, 'eventCount');
     _oldestLogId = max(0, eventCount - LogPage.capacity);
     var previous = Uint8List(8);
@@ -28,6 +29,7 @@ final class MockLockTransport implements LockTransport {
     _pristine = [for (final r in _records) Uint8List.fromList(r)];
   }
 
+  final Duration latency;
   final _records = <Uint8List>[];
   late final int _oldestLogId;
   Uint8List _anchor = Uint8List(8);
@@ -37,6 +39,7 @@ final class MockLockTransport implements LockTransport {
 
   @override
   Future<LockHello> hello() async {
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
     final payload = Uint8List(26);
     for (var i = 0; i < 16; i++) {
       payload[i] = _random.nextInt(256);
