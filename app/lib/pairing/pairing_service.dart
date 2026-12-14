@@ -1,6 +1,8 @@
+import 'dart:typed_data';
+
+import '../crypto/ble_frame.dart';
 import '../security/credential_store.dart';
 import '../transport/lock_transport.dart';
-import '../transport/mock_lock_transport.dart';
 
 /// Result of a completed pairing flow. [toString] never includes `master_seed`.
 final class PairingResult {
@@ -24,8 +26,10 @@ final class PairingResult {
 
 /// Runs the owner pairing workflow: scan locks, bond at the OS level (the
 /// 6-digit OLED passkey goes into the system pairing dialog, never into this
-/// app), exchange `CMD_PROVISION_INIT` -> `RESP_PROVISION_SEED`, and persist
-/// `master_seed` + `device_id` in secure storage.
+/// app), exchange `CMD_PROVISION_INIT` -> `RESP_PROVISION_SEED`, persist
+/// `master_seed` + `device_id` in secure storage, then send
+/// `CMD_PROVISION_CONFIRM`. Pairing succeeds only on a verified `RESP_OK`;
+/// on any later failure the saved seed is wiped again.
 final class PairingService {
   const PairingService({
     required this.transport,
@@ -55,8 +59,8 @@ final class PairingService {
   }
 
   /// Bonds with [lock] (OS passkey dialog), requests `RESP_PROVISION_SEED`
-  /// via an empty `CMD_PROVISION_INIT`, and saves the received
-  /// `master_seed` + `device_id` into [credentialStore].
+  /// via an empty `CMD_PROVISION_INIT`, saves `master_seed` + `device_id`
+  /// into [credentialStore], and confirms with `CMD_PROVISION_CONFIRM`.
   Future<PairingResult> pairLock({required DiscoveredLock lock}) async {
     try {
       await transport.bond(lock.id);
@@ -112,20 +116,101 @@ final class PairingService {
     try {
       await credentialStore.savePairing(credentials);
     } on Object {
+      await _forgetQuietly(); // A half-written pairing must not survive.
       throw const ProvisioningException(
         ProvisioningFailure.storageFailed,
         'Không lưu được khóa chủ vào bộ nhớ an toàn.',
       );
     }
 
-    if (transport case final MockLockTransport mock) {
-      mock.commitProvisioned(lock.id, credentials);
+    // SPEC §3.3: the seed is stored first, then confirmed. Without a valid
+    // RESP_OK the lock has not committed, so the stored seed is useless.
+    try {
+      await _confirm(lock.id, seed);
+    } on ProvisioningException {
+      await _forgetQuietly();
+      rethrow;
     }
 
     return PairingResult(
       lockId: lock.id,
       lockName: lock.name,
       credentials: credentials,
+    );
+  }
+
+  Future<void> _forgetQuietly() async {
+    try {
+      await credentialStore.forget();
+    } on Object {
+      // Nothing more to do; load() treats a half pairing as unpaired.
+    }
+  }
+
+  static const _confirmFailedMessage =
+      'Khóa không xác nhận ghép đôi (CMD_PROVISION_CONFIRM). Đã xoá khóa chủ '
+      'vừa lưu, hãy thử ghép đôi lại.';
+
+  Future<void> _confirm(String lockId, ProvisionSeed seed) async {
+    final codec = BleFrameCodec(BleKeys.derive(seed.masterSeed, seed.deviceId));
+    final nonce = seed.confirmNonce;
+    final magic = Uint8List(4)
+      ..buffer.asByteData().setUint32(0, provisionConfirmMagic, Endian.little);
+    final Uint8List reply;
+    try {
+      reply = await transport.provisionConfirm(
+        lockId,
+        codec.encryptBleFrame(
+          opcode: BleOpcode.cmdProvisionConfirm,
+          flags: 0,
+          nonce: nonce,
+          plaintext: magic,
+        ),
+      );
+    } on Object {
+      throw const ProvisioningException(
+        ProvisioningFailure.confirmFailed,
+        _confirmFailedMessage,
+      );
+    }
+
+    if (reply.length >= 4 && reply[1] == BleOpcode.respErr) {
+      int? code;
+      if (reply[2] & BleFrameFlag.encrypted == 0) {
+        if (reply.length == 5 && reply[3] == 1) code = reply[4];
+      } else {
+        try {
+          final err = codec.decryptBleFrame(rawFrame: reply, nonce: nonce);
+          if (err.plaintext.length == 1) code = err.plaintext[0];
+        } on BleFrameException {
+          code = null;
+        }
+      }
+      throw ProvisioningException(
+        ProvisioningFailure.confirmFailed,
+        code == null
+            ? _confirmFailedMessage
+            : 'Khóa từ chối CMD_PROVISION_CONFIRM (mã lỗi 0x'
+                  '${code.toRadixString(16).toUpperCase().padLeft(2, '0')}). '
+                  'Đã xoá khóa chủ vừa lưu, hãy thử ghép đôi lại.',
+        protocolErrorCode: code,
+      );
+    }
+
+    try {
+      final ok = codec.decryptBleFrame(rawFrame: reply, nonce: nonce);
+      if (ok.opcode == BleOpcode.respOk &&
+          ok.flags & BleFrameFlag.isResponse != 0 &&
+          ok.plaintext.length == 8 &&
+          ok.plaintext[0] == BleOpcode.cmdProvisionConfirm) {
+        return;
+      }
+    } on BleFrameException {
+      // Falls through: a forged or garbled RESP_OK is a failure.
+    }
+    throw const ProvisioningException(
+      ProvisioningFailure.confirmFailed,
+      _confirmFailedMessage,
     );
   }
 }

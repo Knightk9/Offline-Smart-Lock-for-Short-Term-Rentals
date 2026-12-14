@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
@@ -34,6 +36,10 @@ final class _SpyTransport implements LockTransport {
   @override
   Future<ProvisionSeed> provisionInit(String lockId) =>
       inner.provisionInit(lockId);
+
+  @override
+  Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) =>
+      inner.provisionConfirm(lockId, frame);
 }
 
 Future<void> _openLogs(WidgetTester tester, LockTransport transport) async {

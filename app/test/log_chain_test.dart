@@ -44,6 +44,10 @@ final class _SpyTransport implements LockTransport {
   @override
   Future<ProvisionSeed> provisionInit(String lockId) =>
       inner.provisionInit(lockId);
+
+  @override
+  Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) =>
+      inner.provisionConfirm(lockId, frame);
 }
 
 void main() {

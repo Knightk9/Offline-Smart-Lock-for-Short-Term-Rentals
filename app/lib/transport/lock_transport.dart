@@ -5,6 +5,7 @@ abstract final class BleOpcode {
   static const cmdProvisionInit = 0x01;
   static const respProvisionSeed = 0x81;
   static const cmdProvisionConfirm = 0x02;
+  static const cmdUnpair = 0x30;
   static const cmdHello = 0x10;
   static const respNonce = 0x90;
   static const cmdGetLogs = 0x22;
@@ -12,6 +13,12 @@ abstract final class BleOpcode {
   static const respOk = 0x80;
   static const respErr = 0xFF;
 }
+
+/// `confirm_magic` of `CMD_PROVISION_CONFIRM` (SPEC §3.3), sent uint32_LE.
+const provisionConfirmMagic = 0x4F4B3031;
+
+/// `magic` of `CMD_UNPAIR` ("UNPR"), sent uint32_LE.
+const unpairMagic = 0x554E5052;
 
 /// BLE protocol error codes carried by `RESP_ERR (0xFF)` (SPEC §3.3).
 abstract final class BleErrorCode {
@@ -110,6 +117,9 @@ enum ProvisioningFailure {
   /// Lock returned another protocol error or malformed payload.
   protocolError,
 
+  /// `CMD_PROVISION_CONFIRM` was not acknowledged with a valid `RESP_OK`.
+  confirmFailed,
+
   /// Persisting the seed into secure storage failed.
   storageFailed,
 
@@ -155,6 +165,11 @@ abstract interface class LockTransport {
   /// bonded link and returns the 52-byte `RESP_PROVISION_SEED (0x81)`
   /// (SPEC §3.3). Requires [bond] first and the lock in `SETUP` state.
   Future<ProvisionSeed> provisionInit(String lockId);
+
+  /// Writes a complete Mode B `CMD_PROVISION_CONFIRM (0x02)` [frame] and
+  /// returns the lock's raw reply frame: Mode B `RESP_OK (0x80)` or
+  /// `RESP_ERR (0xFF)`. The caller builds and verifies the frames.
+  Future<Uint8List> provisionConfirm(String lockId, Uint8List frame);
 }
 
 /// RESP_NONCE, including the hash preceding the oldest available log.

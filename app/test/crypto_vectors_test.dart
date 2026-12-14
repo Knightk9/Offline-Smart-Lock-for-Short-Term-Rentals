@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_lock_owner/crypto/ble_frame.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
 import 'package:smart_lock_owner/logs/log_chain.dart';
 import 'package:smart_lock_owner/transport/lock_transport.dart';
@@ -199,5 +200,98 @@ void main() {
     expect(page.count, 6);
     expect(page.hasMore, isTrue);
     expect(page.records.map((r) => r.raw), records.map((r) => r.raw));
+  });
+
+  group('Mode B Encrypt-then-MAC frames', () {
+    late BleFrameCodec codec;
+    setUp(() {
+      final h = v['vector_01_hkdf_key_derivation'] as Map<String, dynamic>;
+      codec = BleFrameCodec(
+        BleKeys.derive(_bytes(h['master_seed_hex'] as String), deviceId),
+      );
+    });
+
+    void roundTrip(Map<String, dynamic> f, String nonceHex) {
+      final header = _bytes(f['header_hex'] as String);
+      final frame = codec.encryptBleFrame(
+        opcode: header[1],
+        flags: header[2],
+        nonce: _bytes(nonceHex),
+        plaintext: _bytes(f['plaintext_hex'] as String),
+        iv: _bytes(f['iv_hex'] as String),
+      );
+      expect(_hex(frame), f['full_frame_hex']);
+      final out = codec.decryptBleFrame(
+        rawFrame: _bytes(f['full_frame_hex'] as String),
+        nonce: _bytes(nonceHex),
+      );
+      expect(out.opcode, header[1]);
+      expect(_hex(out.plaintext), f['plaintext_hex']);
+    }
+
+    test('vector_02: PROVISION_CONFIRM and RESP_OK under confirm_nonce', () {
+      final p =
+          (v['vector_02_ble_cmd_unlock_and_provisioning']
+                  as Map<String, dynamic>)['provisioning']
+              as Map<String, dynamic>;
+      final nonce = p['confirm_nonce_hex'] as String;
+      final confirm = p['cmd_provision_confirm'] as Map<String, dynamic>;
+      expect(confirm['plaintext_hex'], '31304b4f'); // 0x4F4B3031 LE
+      roundTrip(confirm, nonce);
+      roundTrip(p['resp_ok'] as Map<String, dynamic>, nonce);
+      // RESP_PROVISION_SEED carries the same seed, nonce and device_id.
+      final seed = ProvisionSeed.fromPayload(
+        _bytes(p['resp_provision_seed_hex'] as String).sublist(4),
+      );
+      expect(_hex(seed.confirmNonce), nonce);
+      expect(seed.deviceId, deviceId);
+    });
+
+    test('vector_04: CMD_UNPAIR "UNPR"', () {
+      final u =
+          (v['vector_04_ble_cmd_blacklist_pin']
+                  as Map<String, dynamic>)['cmd_unpair_sample']
+              as Map<String, dynamic>;
+      roundTrip(u['frame'] as Map<String, dynamic>, u['nonce_hex'] as String);
+    });
+
+    test('vector_02: 1-bit tamper and replay are rejected', () {
+      final v2 =
+          v['vector_02_ble_cmd_unlock_and_provisioning']
+              as Map<String, dynamic>;
+      final session = v2['unlock_session'] as Map<String, dynamic>;
+      final good = session['cmd_unlock'] as Map<String, dynamic>;
+      final nonce = _bytes(session['nonce_hex'] as String);
+      roundTrip(good, session['nonce_hex'] as String);
+      final neg = v2['negative_cases'] as Map<String, dynamic>;
+      for (final key in [
+        'tampered_ciphertext_1bit_hex',
+        'tampered_tag_1bit_hex',
+        'tampered_iv_1bit_hex',
+        'reflected_header_flag_hex',
+      ]) {
+        expect(
+          () => codec.decryptBleFrame(
+            rawFrame: _bytes(neg[key] as String),
+            nonce: nonce,
+          ),
+          throwsA(
+            isA<BleFrameException>().having(
+              (e) => e.error,
+              'error',
+              BleFrameError.hmacFailed,
+            ),
+          ),
+          reason: key,
+        );
+      }
+      expect(
+        () => codec.decryptBleFrame(
+          rawFrame: _bytes(good['full_frame_hex'] as String),
+          nonce: _bytes(neg['replay_wrong_nonce_hex'] as String),
+        ),
+        throwsA(isA<BleFrameException>()),
+      );
+    });
   });
 }

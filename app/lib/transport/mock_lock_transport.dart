@@ -1,9 +1,9 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../crypto/ble_frame.dart';
 import '../crypto/offline_pin.dart';
 import '../crypto/primitives.dart';
-import '../security/credential_store.dart';
 import 'lock_transport.dart';
 
 /// In-memory smart lock advertised by [MockLockTransport] during scanning.
@@ -82,6 +82,7 @@ final class MockLockTransport implements LockTransport {
     List<MockLockDevice>? scanDevices,
     this.failScan = false,
     this.forcedProvisionErrorCode,
+    this.forcedConfirmErrorCode,
     this.bondingPrompt,
     Random? secureRandom,
   }) : _devices = scanDevices ?? _defaultDevices(),
@@ -108,6 +109,12 @@ final class MockLockTransport implements LockTransport {
   bool failScan;
   int? forcedProvisionErrorCode;
 
+  /// When set, `CMD_PROVISION_CONFIRM` is answered with this `RESP_ERR`.
+  int? forcedConfirmErrorCode;
+
+  /// Provisioning started by [provisionInit] and awaiting confirmation.
+  final _pending = <String, ({ProvisionSeed seed, MockLockDevice device})>{};
+
   /// The simulated OS pairing dialog used by [bond]. When null the "user"
   /// types the passkey shown on the lock's OLED, so non-UI callers can pair.
   MockBondingPrompt? bondingPrompt;
@@ -132,16 +139,6 @@ final class MockLockTransport implements LockTransport {
 
   /// Marks [lockId] as provisioned after the app persists [credentials] in
   /// secure storage, and switches mock PIN-unlock simulation to the new keys.
-  void commitProvisioned(String lockId, LockCredentials credentials) {
-    for (final device in _devices) {
-      if (device.id == lockId) {
-        device.state = LockAdvertisingState.provisionedNormal;
-        break;
-      }
-    }
-    _activeMasterSeed = credentials.masterSeed;
-    _activeDeviceId = credentials.deviceId;
-  }
 
   @override
   Future<List<DiscoveredLock>> scanLocks() async {
@@ -241,7 +238,69 @@ final class MockLockTransport implements LockTransport {
       payload[ProvisionSeed.seedLength + i] = _secureRandom.nextInt(256);
     }
     ByteData.sublistView(payload).setUint32(48, device.deviceId, Endian.little);
-    return ProvisionSeed.fromPayload(payload);
+    final provision = ProvisionSeed.fromPayload(payload);
+    _pending[lockId] = (seed: provision, device: device);
+    return provision;
+  }
+
+  static Uint8List _respErr(int code) => Uint8List.fromList([
+    BleFrameCodec.version,
+    BleOpcode.respErr,
+    BleFrameFlag.isResponse,
+    1,
+    code,
+  ]);
+
+  /// Like the firmware: verify the frame under the pending `confirm_nonce`,
+  /// check `confirm_magic`, commit, and answer with a Mode B `RESP_OK`.
+  /// The nonce is single-use either way.
+  @override
+  Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) async {
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    final pending = _pending.remove(lockId);
+    if (pending == null || !_bonded.contains(lockId)) {
+      return _respErr(BleErrorCode.invalidState);
+    }
+    final forced = forcedConfirmErrorCode;
+    if (forced != null) return _respErr(forced);
+    final seed = pending.seed;
+    final codec = BleFrameCodec(
+      BleKeys.derive(seed.masterSeed, seed.deviceId),
+      random: _secureRandom,
+    );
+    final nonce = seed.confirmNonce;
+    final BleDecryptedFrame request;
+    try {
+      request = codec.decryptBleFrame(rawFrame: frame, nonce: nonce);
+    } on BleFrameException catch (e) {
+      return _respErr(e.error.code);
+    }
+    final magicOk =
+        request.plaintext.length == 4 &&
+        ByteData.sublistView(request.plaintext).getUint32(0, Endian.little) ==
+            provisionConfirmMagic;
+    if (request.opcode != BleOpcode.cmdProvisionConfirm || !magicOk) {
+      return _respErr(BleErrorCode.invalidFrame);
+    }
+    pending.device.state = LockAdvertisingState.provisionedNormal;
+    _activeMasterSeed = seed.masterSeed;
+    _activeDeviceId = seed.deviceId;
+    final ok = Uint8List(8);
+    ByteData.sublistView(ok)
+      ..setUint8(0, BleOpcode.cmdProvisionConfirm) // ack_opcode
+      ..setUint8(1, 0) // lock_state
+      ..setUint16(2, 3900, Endian.little) // batt_mv
+      ..setUint32(
+        4,
+        DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        Endian.little,
+      );
+    return codec.encryptBleFrame(
+      opcode: BleOpcode.respOk,
+      flags: BleFrameFlag.isResponse,
+      nonce: nonce,
+      plaintext: ok,
+    );
   }
 
   @override

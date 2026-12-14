@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'lock_transport.dart';
 
 /// Placeholder for a paired lock until the real BLE transport exists:
@@ -23,4 +25,8 @@ final class BleUnavailableTransport implements LockTransport {
 
   @override
   Future<ProvisionSeed> provisionInit(String lockId) async => _fail();
+
+  @override
+  Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) async =>
+      _fail();
 }

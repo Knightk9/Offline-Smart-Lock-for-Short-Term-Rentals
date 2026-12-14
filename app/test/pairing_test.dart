@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_lock_owner/app_setup.dart';
+import 'package:smart_lock_owner/crypto/ble_frame.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
 import 'package:smart_lock_owner/guests/guest_book.dart';
 import 'package:smart_lock_owner/main.dart';
@@ -88,6 +89,35 @@ OwnerApp _buildApp({
     credentialStore: CredentialStore(secrets),
     clock: () => DateTime.utc(2026, 12, 9, 7, 25),
   );
+}
+
+/// Delegates to a mock lock but lets a test watch or replace the
+/// `CMD_PROVISION_CONFIRM` exchange.
+final class _ConfirmSpy implements LockTransport {
+  _ConfirmSpy(this.inner, {this.onConfirm, this.rewriteReply});
+  final MockLockTransport inner;
+  final Future<void> Function(Uint8List frame)? onConfirm;
+  final Uint8List Function(Uint8List reply)? rewriteReply;
+  ProvisionSeed? lastSeed;
+
+  @override
+  Future<LockHello> hello() => inner.hello();
+  @override
+  Future<LogPage> getLogs(int startIdx, int maxCount) =>
+      inner.getLogs(startIdx, maxCount);
+  @override
+  Future<List<DiscoveredLock>> scanLocks() => inner.scanLocks();
+  @override
+  Future<void> bond(String lockId) => inner.bond(lockId);
+  @override
+  Future<ProvisionSeed> provisionInit(String lockId) async =>
+      lastSeed = await inner.provisionInit(lockId);
+  @override
+  Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) async {
+    await onConfirm?.call(frame);
+    final reply = await inner.provisionConfirm(lockId, frame);
+    return rewriteReply?.call(reply) ?? reply;
+  }
 }
 
 /// Guest storage whose reads wait until [release] is called.
@@ -410,6 +440,115 @@ void main() {
       expect((await transport.scanLocks()).first.inSetupMode, isTrue);
     });
 
+    test('seed is saved before CMD_PROVISION_CONFIRM, which carries '
+        'confirm_magic under confirm_nonce', () async {
+      final store = CredentialStore(MemorySecretStore());
+      LockCredentials? storedAtConfirm;
+      Uint8List? sent;
+      final spy = _ConfirmSpy(
+        _mockWithFixedSeed(),
+        onConfirm: (frame) async {
+          storedAtConfirm = await store.load();
+          sent = frame;
+        },
+      );
+      final service = PairingService(transport: spy, credentialStore: store);
+      await service.pairLock(lock: (await service.scanLocks()).first);
+
+      expect(storedAtConfirm?.deviceId, _fixedDeviceId);
+      expect(sent!.sublist(0, 4), [0x01, 0x02, 0x01, 0x10]); // Mode B header
+      final opened = BleFrameCodec(BleKeys.derive(_fixedSeed, _fixedDeviceId))
+          .decryptBleFrame(rawFrame: sent!, nonce: spy.lastSeed!.confirmNonce);
+      expect(opened.opcode, BleOpcode.cmdProvisionConfirm);
+      expect(opened.plaintext, [0x31, 0x30, 0x4B, 0x4F]); // 0x4F4B3031 LE
+      // Another seed's keys cannot open it.
+      expect(
+        () => BleFrameCodec(
+          BleKeys.derive(
+            MockLockTransport.demoMasterSeed,
+            MockLockTransport.demoDeviceId,
+          ),
+        ).decryptBleFrame(rawFrame: sent!, nonce: spy.lastSeed!.confirmNonce),
+        throwsA(isA<BleFrameException>()),
+      );
+      expect(await store.load(), isNotNull);
+    });
+
+    test(
+      'RESP_ERR to CONFIRM wipes the saved seed; lock stays in SETUP',
+      () async {
+        final mock = _mockWithFixedSeed()
+          ..forcedConfirmErrorCode = BleErrorCode.storageFail;
+        final secrets = MemorySecretStore();
+        final service = PairingService(
+          transport: mock,
+          credentialStore: CredentialStore(secrets),
+        );
+        await expectLater(
+          service.pairLock(lock: (await service.scanLocks()).first),
+          throwsA(
+            isA<ProvisioningException>()
+                .having(
+                  (e) => e.failure,
+                  'failure',
+                  ProvisioningFailure.confirmFailed,
+                )
+                .having(
+                  (e) => e.protocolErrorCode,
+                  'code',
+                  BleErrorCode.storageFail,
+                )
+                .having((e) => e.message, 'message', contains('0x06')),
+          ),
+        );
+        expect(await CredentialStore(secrets).load(), isNull);
+        expect(await secrets.read('lock.master_seed.v1'), isNull);
+        expect((await mock.scanLocks()).first.inSetupMode, isTrue);
+      },
+    );
+
+    test(
+      'a forged or garbled RESP_OK is a failure and wipes the seed',
+      () async {
+        for (final rewrite in <Uint8List Function(Uint8List)>[
+          (r) => Uint8List.fromList(r)..[r.length - 1] ^= 0x01, // tag bit
+          (r) => Uint8List.fromList(r)..[25] ^= 0x01, // ciphertext bit
+          (r) => Uint8List(52), // all zero
+          (r) => Uint8List(0), // nothing
+        ]) {
+          final secrets = MemorySecretStore();
+          final service = PairingService(
+            transport: _ConfirmSpy(_mockWithFixedSeed(), rewriteReply: rewrite),
+            credentialStore: CredentialStore(secrets),
+          );
+          await expectLater(
+            service.pairLock(lock: (await service.scanLocks()).first),
+            throwsA(
+              isA<ProvisioningException>().having(
+                (e) => e.failure,
+                'failure',
+                ProvisioningFailure.confirmFailed,
+              ),
+            ),
+          );
+          expect(await CredentialStore(secrets).load(), isNull);
+        }
+      },
+    );
+
+    test('CONFIRM nonce is single-use: a replayed frame is refused', () async {
+      Uint8List? sent;
+      final mock = _mockWithFixedSeed();
+      final service = PairingService(
+        transport: _ConfirmSpy(mock, onConfirm: (f) async => sent = f),
+        credentialStore: CredentialStore(MemorySecretStore()),
+      );
+      final lock = (await service.scanLocks()).first;
+      await service.pairLock(lock: lock);
+      final replay = await mock.provisionConfirm(lock.id, sent!);
+      expect(replay, [0x01, 0xFF, 0x02, 0x01, BleErrorCode.invalidState]);
+    });
+
     test('maps BleUnavailableTransport to unsupported failure', () async {
       final service = PairingService(
         transport: const BleUnavailableTransport(),
@@ -580,6 +719,34 @@ void main() {
         findsAtLeastNWidgets(1),
       );
       expect(find.text('Mô phỏng'), findsOneWidget);
+    });
+
+    testWidgets('lock refusing CONFIRM shows failure and stays in Mô phỏng', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final secrets = MemorySecretStore();
+      await tester.pumpWidget(
+        _buildApp(
+          transport: _mockWithFixedSeed()
+            ..forcedConfirmErrorCode = BleErrorCode.hmacFailed,
+          secrets: secrets,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _pairViaUi(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ghép đôi thất bại'), findsOneWidget);
+      expect(
+        find.textContaining('CMD_PROVISION_CONFIRM'),
+        findsAtLeastNWidgets(1),
+      );
+      expect(find.text('Mô phỏng'), findsOneWidget);
+      expect(await CredentialStore(secrets).load(), isNull);
     });
 
     testWidgets('shows failure banner when scanning fails', (tester) async {
