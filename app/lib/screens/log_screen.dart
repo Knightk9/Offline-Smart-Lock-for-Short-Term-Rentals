@@ -4,6 +4,7 @@ import '../guests/guest_book.dart';
 import '../logs/log_sync.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
+import 'technical_details_card.dart';
 
 class LogScreen extends StatefulWidget {
   const LogScreen({
@@ -124,7 +125,7 @@ class _LogScreenState extends State<LogScreen> {
       });
       if (announce || _result != null) {
         _toast(
-          'Đồng bộ thất bại. Kiểm tra kết nối với khóa rồi thử lại.',
+          'Cập nhật thất bại. Hãy đứng gần khóa rồi thử lại.',
           error: true,
         );
       }
@@ -149,9 +150,12 @@ class _LogScreenState extends State<LogScreen> {
 
   static String _syncedText(LogSyncResult result, DateTime at) {
     String two(int v) => v.toString().padLeft(2, '0');
-    return 'Đã đồng bộ ${result.records.length} bản ghi lúc '
+    return 'Đã cập nhật ${result.records.length} mục lúc '
         '${two(at.hour)}:${two(at.minute)}';
   }
+
+  static String _hex(List<int> bytes) =>
+      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
   MockLockTransport? get _mock {
     final transport = widget.transport;
@@ -183,7 +187,7 @@ class _LogScreenState extends State<LogScreen> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Không đồng bộ được nhật ký.',
+                    'Không tải được nhật ký.',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.titleMedium,
                   ),
@@ -231,7 +235,7 @@ class _LogScreenState extends State<LogScreen> {
                   ),
                   IconButton.filledTonal(
                     key: const ValueKey('sync'),
-                    tooltip: 'Đồng bộ',
+                    tooltip: 'Cập nhật',
                     onPressed: _syncing ? null : _sync,
                     style: IconButton.styleFrom(
                       shape: RoundedRectangleBorder(
@@ -251,7 +255,7 @@ class _LogScreenState extends State<LogScreen> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  _syncing ? 'Đang đồng bộ…' : _syncedText(result, _syncedAt!),
+                  _syncing ? 'Đang cập nhật…' : _syncedText(result, _syncedAt!),
                   key: const ValueKey('sync-status'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
@@ -283,7 +287,7 @@ class _LogScreenState extends State<LogScreen> {
                 if (usable == null) ...[
                   const SizedBox(height: 8),
                   Text(
-                    'Chưa có PIN còn hạn để giả lập khách mở khóa.',
+                    'Hãy tạo một mã PIN còn hạn để thử khách mở khóa.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -305,7 +309,7 @@ class _LogScreenState extends State<LogScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Chưa có sự kiện.',
+                          'Chưa có hoạt động nào.',
                           style: theme.textTheme.bodyLarge?.copyWith(
                             color: colors.onSurfaceVariant,
                           ),
@@ -333,6 +337,32 @@ class _LogScreenState extends State<LogScreen> {
                     ],
                   ),
                 ),
+              const SizedBox(height: 16),
+              TechnicalDetailsCard(
+                tileKey: const ValueKey('log-tech-details'),
+                entries: [
+                  (
+                    label: 'Lệnh giao tiếp',
+                    value: 'CMD_HELLO → RESP_NONCE, CMD_GET_LOGS → RESP_LOGS',
+                  ),
+                  (
+                    label: 'Chuỗi hash gốc (anchor_chain_hash)',
+                    value: _hex(result.anchorChainHash),
+                  ),
+                  if (records.isNotEmpty)
+                    (
+                      label: 'Chuỗi hash mới nhất',
+                      value: _hex(records.last.chainHash),
+                    ),
+                  (
+                    label: 'Kiểm tra chuỗi hash',
+                    value: result.isValid
+                        ? 'Nguyên vẹn (${records.length} bản ghi)'
+                        : 'Sai chuỗi hash tại ${result.brokenIndexes.length} bản ghi '
+                              '(${result.brokenIndexes.map((i) => '#${records[i].logId}').join(', ')})',
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -419,7 +449,7 @@ class _VerifyBanner extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    ok ? 'Đã xác minh' : 'Nhật ký đã bị sửa',
+                    ok ? 'Nhật ký nguyên vẹn' : 'Phát hiện sửa đổi',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                       color: fg,
@@ -427,8 +457,8 @@ class _VerifyBanner extends StatelessWidget {
                   ),
                   Text(
                     ok
-                        ? '${result.records.length} bản ghi · chuỗi hash nguyên vẹn'
-                        : '$count bản ghi sai chuỗi hash',
+                        ? '${result.records.length} mục · chưa bị chỉnh sửa'
+                        : '$count mục có dấu hiệu bị chỉnh sửa',
                     style: theme.textTheme.bodySmall?.copyWith(color: fg),
                   ),
                 ],
@@ -462,19 +492,19 @@ class _DemoControls extends StatelessWidget {
         OutlinedButton.icon(
           onPressed: onGuestUnlock,
           icon: const Icon(Icons.person_pin_rounded),
-          label: const Text('Giả lập khách mở khóa'),
+          label: const Text('Thử khách mở khóa'),
         ),
         if (tampered)
           OutlinedButton.icon(
             onPressed: onRestore,
             icon: const Icon(Icons.restore_rounded),
-            label: const Text('Khôi phục log gốc'),
+            label: const Text('Khôi phục nhật ký gốc'),
           )
         else
           OutlinedButton.icon(
             onPressed: onTamper,
             icon: const Icon(Icons.bug_report_outlined),
-            label: const Text('Giả lập log bị sửa'),
+            label: const Text('Thử sửa nhật ký'),
           ),
       ],
     );
@@ -495,14 +525,14 @@ class _LogTile extends StatelessWidget {
   final String? guest;
 
   static const _events = {
-    0x01: 'Mở khóa qua BLE',
+    0x01: 'Mở khóa qua điện thoại',
     0x02: 'Mở khóa bằng PIN',
     0x03: 'Mở khóa bằng PIN chủ',
     0x04: 'Nhập sai PIN',
     0x05: 'Tạm khóa bàn phím',
-    0x06: 'Từ chối lệnh BLE lặp lại',
+    0x06: 'Chặn yêu cầu mở khóa lạ',
     0x07: 'Thu hồi PIN',
-    0x08: 'Đồng hồ bất thường',
+    0x08: 'Đồng hồ khóa bất thường',
     0x09: 'Cửa bị cạy mở',
   };
 
@@ -537,14 +567,14 @@ class _LogTile extends StatelessWidget {
         ),
       ),
       title: Text(
-        _events[record.eventType] ?? 'Sự kiện khác',
+        _events[record.eventType] ?? 'Hoạt động khác',
         style: theme.textTheme.bodyLarge?.copyWith(
           fontWeight: FontWeight.w600,
           color: broken ? colors.onErrorContainer : colors.onSurface,
         ),
       ),
       subtitle: Text(
-        [?guest, when, if (broken) 'Sai chuỗi hash'].join(' · '),
+        [?guest, when, if (broken) 'Có dấu hiệu bị chỉnh sửa'].join(' · '),
         style: theme.textTheme.bodySmall?.copyWith(
           color: broken ? colors.onErrorContainer : colors.onSurfaceVariant,
         ),
@@ -553,7 +583,7 @@ class _LogTile extends StatelessWidget {
           ? Icon(
               Icons.warning_amber_rounded,
               color: colors.error,
-              semanticLabel: 'Bản ghi bị sửa',
+              semanticLabel: 'Mục bị chỉnh sửa',
             )
           : null,
     );

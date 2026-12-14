@@ -86,20 +86,20 @@ void main() {
     );
     await _openLogs(tester, spy);
     expect(spy.syncs, 1); // Initial sync when the screen opens.
-    expect(find.text('Đã đồng bộ 8 bản ghi lúc 14:05'), findsOneWidget);
+    expect(find.text('Đã cập nhật 8 mục lúc 14:05'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing); // No toast on auto-sync.
 
-    await tester.tap(find.byTooltip('Đồng bộ'));
+    await tester.tap(find.byTooltip('Cập nhật'));
     await tester.pump();
     expect(spy.syncs, 2);
     expect(find.byKey(const ValueKey('sync-progress')), findsOneWidget);
-    expect(find.text('Đang đồng bộ…'), findsOneWidget);
+    expect(find.text('Đang cập nhật…'), findsOneWidget);
     expect(_syncButton(tester).onPressed, isNull);
     // The old records stay visible while syncing.
     expect(find.text('1–6 / 8'), findsOneWidget);
 
     // A second tap while busy does not start another sync.
-    await tester.tap(find.byTooltip('Đồng bộ'), warnIfMissed: false);
+    await tester.tap(find.byTooltip('Cập nhật'), warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 400));
     expect(spy.syncs, 2);
     expect(find.byKey(const ValueKey('sync-progress')), findsOneWidget);
@@ -111,13 +111,13 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(SnackBar),
-        matching: find.text('Đã đồng bộ 8 bản ghi lúc 14:05'),
+        matching: find.text('Đã cập nhật 8 mục lúc 14:05'),
       ),
       findsOneWidget,
     );
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('sync-status'))).data,
-      'Đã đồng bộ 8 bản ghi lúc 14:05',
+      'Đã cập nhật 8 mục lúc 14:05',
     );
     await tester.pumpAndSettle(const Duration(seconds: 5));
   });
@@ -128,13 +128,13 @@ void main() {
     final spy = _SpyTransport(MockLockTransport());
     await _openLogs(tester, spy);
     spy.fail = true;
-    await tester.tap(find.byTooltip('Đồng bộ'));
+    await tester.tap(find.byTooltip('Cập nhật'));
     await tester.pumpAndSettle();
     expect(spy.syncs, 2);
     expect(
       find.descendant(
         of: find.byType(SnackBar),
-        matching: find.textContaining('Đồng bộ thất bại'),
+        matching: find.textContaining('Cập nhật thất bại'),
       ),
       findsOneWidget,
     );
@@ -145,16 +145,16 @@ void main() {
   testWidgets('first sync failing shows retry, which recovers', (tester) async {
     final spy = _SpyTransport(MockLockTransport())..fail = true;
     await _openLogs(tester, spy);
-    expect(find.text('Không đồng bộ được nhật ký.'), findsOneWidget);
+    expect(find.text('Không tải được nhật ký.'), findsOneWidget);
     spy.fail = false;
     await tester.tap(find.text('Thử lại'));
     await tester.pumpAndSettle();
     expect(spy.syncs, 2);
-    expect(find.text('Đã xác minh'), findsOneWidget);
+    expect(find.text('Nhật ký nguyên vẹn'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byType(SnackBar),
-        matching: find.text('Đã đồng bộ 8 bản ghi lúc 14:05'),
+        matching: find.text('Đã cập nhật 8 mục lúc 14:05'),
       ),
       findsOneWidget,
     );

@@ -387,13 +387,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Đã ghép đôi'), findsOneWidget);
-    expect(find.text('Mô phỏng'), findsNothing);
+    expect(find.text('Chế độ demo'), findsNothing);
 
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
     // No real BLE yet: an error card, not demo records.
-    expect(find.text('Không đồng bộ được nhật ký.'), findsOneWidget);
-    expect(find.text('Giả lập log bị sửa'), findsNothing);
+    expect(find.text('Không tải được nhật ký.'), findsOneWidget);
+    expect(find.text('Thử sửa nhật ký'), findsNothing);
 
     final shown = tester
         .widgetList<Text>(find.byType(Text))

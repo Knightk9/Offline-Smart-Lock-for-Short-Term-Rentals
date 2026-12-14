@@ -5,6 +5,7 @@ import '../pairing/pairing_service.dart';
 import '../security/credential_store.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
+import 'technical_details_card.dart';
 
 /// Owner pairing flow: scan nearby locks, bond through the operating
 /// system's pairing dialog (the 6-digit OLED passkey is typed there, never in
@@ -46,9 +47,34 @@ class _PairingScreenState extends State<PairingScreen> {
   PairingResult? _result;
   String? _errorTitle;
   String? _error;
+  String? _techError;
   bool _scanning = false;
   bool _pairing = false;
   bool _unpairing = false;
+
+  static String _friendlyError(
+    ProvisioningException e, {
+    bool unpairing = false,
+  }) => switch (e.failure) {
+    ProvisioningFailure.bondingCancelled => 'Bạn đã huỷ ghép đôi.',
+    ProvisioningFailure.bondingFailed =>
+      'Không ghép đôi được. Hãy kiểm tra lại 6 số trên màn hình khóa rồi thử lại.',
+    ProvisioningFailure.notBonded =>
+      'Chưa kết nối được với khóa. Hãy thử ghép đôi lại.',
+    ProvisioningFailure.invalidState =>
+      'Khóa chưa bật chế độ ghép đôi hoặc đã có chủ.',
+    ProvisioningFailure.lockNotFound =>
+      'Không thấy khóa đã chọn. Hãy đứng gần cửa rồi quét lại.',
+    ProvisioningFailure.storageFailed => unpairing
+        ? 'Không xoá được thông tin khóa trên điện thoại. Khóa vẫn đang ghép đôi.'
+        : 'Không lưu được thông tin khóa trên điện thoại. Hãy thử lại.',
+    ProvisioningFailure.confirmFailed =>
+      'Khóa chưa xác nhận ghép đôi. Đã xoá dữ liệu tạm, hãy thử lại.',
+    ProvisioningFailure.unsupported =>
+      'Điện thoại hiện chưa hỗ trợ kết nối trực tiếp với khóa này.',
+    ProvisioningFailure.protocolError =>
+      'Không liên lạc được với khóa. Hãy đứng gần cửa rồi thử lại.',
+  };
 
   PairingService get _service => PairingService(
     transport: widget.transport,
@@ -121,6 +147,7 @@ class _PairingScreenState extends State<PairingScreen> {
       _scanning = true;
       _error = null;
       _errorTitle = null;
+      _techError = null;
     });
     try {
       final found = await _service.scanLocks();
@@ -139,25 +166,31 @@ class _PairingScreenState extends State<PairingScreen> {
       });
     } on ProvisioningException catch (e) {
       if (!mounted) return;
+      final message = _friendlyError(e);
       setState(() {
         _scanning = false;
-        _errorTitle = 'Quét khóa thất bại';
-        _error = e.message;
+        _errorTitle = 'Không tìm được khóa';
+        _error = message;
+        _techError = e.message;
       });
-      _toast(e.message, error: true);
+      _toast(message, error: true);
     }
   }
 
   void _selectLock(DiscoveredLock lock) {
     if (_scanning || _pairing) return;
     if (!lock.inSetupMode) {
-      _toast('Khóa không ở chế độ thiết lập (SETUP).', error: true);
+      _toast(
+        'Khóa này đã có chủ. Hãy đặt lại khóa trước khi ghép đôi.',
+        error: true,
+      );
       return;
     }
     setState(() {
       _selected = lock;
       _error = null;
       _errorTitle = null;
+      _techError = null;
     });
   }
 
@@ -168,6 +201,7 @@ class _PairingScreenState extends State<PairingScreen> {
       _pairing = true;
       _error = null;
       _errorTitle = null;
+      _techError = null;
     });
     try {
       final result = await _service.pairLock(lock: lock);
@@ -192,16 +226,18 @@ class _PairingScreenState extends State<PairingScreen> {
       });
       widget.onPaired?.call(result);
       _scrollToBanner();
-      _toast('Ghép đôi thành công với ${result.lockName}');
+      _toast('Đã ghép đôi với ${result.lockName}.');
     } on ProvisioningException catch (e) {
       if (!mounted) return;
+      final message = _friendlyError(e);
       setState(() {
         _pairing = false;
         _errorTitle = 'Ghép đôi thất bại';
-        _error = e.message;
+        _error = message;
+        _techError = e.message;
       });
       _scrollToBanner();
-      _toast(e.message, error: true);
+      _toast(message, error: true);
     }
   }
 
@@ -216,17 +252,15 @@ class _PairingScreenState extends State<PairingScreen> {
           icon: const Icon(Icons.link_off_rounded),
           title: const Text('Huỷ ghép đôi?'),
           content: const Text(
-            'Khóa chủ và mã thiết bị sẽ bị xoá khỏi điện thoại. Với khóa '
-            'thật, app gửi lệnh CMD_UNPAIR để khóa cũng xoá khóa chủ và về '
-            'chế độ thiết lập (SETUP).\n\n'
-            'Ứng dụng quay về chế độ Mô phỏng. PIN đã phát vẫn hoạt động trên '
-            'khóa cho tới khi khóa bị huỷ ghép đôi.',
+            'Điện thoại sẽ quên khóa này và chuyển về Chế độ demo.\n\n'
+            'Với khóa thật, khóa cũng sẽ được đặt lại để ghép với điện thoại '
+            'mới. Các mã PIN đã gửi vẫn dùng được cho đến khi khóa đặt lại xong.',
           ),
           actions: [
             TextButton(
               key: const ValueKey('unpair-cancel'),
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Giữ ghép đôi'),
+              child: const Text('Giữ lại'),
             ),
             FilledButton(
               key: const ValueKey('unpair-confirm'),
@@ -249,12 +283,14 @@ class _PairingScreenState extends State<PairingScreen> {
       result = await _service.unpair();
     } on ProvisioningException catch (e) {
       if (!mounted) return;
+      final message = _friendlyError(e, unpairing: true);
       setState(() {
         _unpairing = false;
         _errorTitle = 'Huỷ ghép đôi thất bại';
-        _error = e.message;
+        _error = message;
+        _techError = e.message;
       });
-      _toast(e.message, error: true);
+      _toast(message, error: true);
       return;
     }
     await widget.onUnpaired?.call(result);
@@ -267,16 +303,18 @@ class _PairingScreenState extends State<PairingScreen> {
       _selected = null;
       _errorTitle = lockStillPaired ? 'Chưa báo được cho khóa' : null;
       _error = lockStillPaired
-          ? 'Đã xoá khóa chủ trên điện thoại nhưng không gửi được CMD_UNPAIR. '
-                'Hãy reset khóa về chế độ thiết lập (SETUP) bằng tay trước khi '
-                'ghép đôi lại.'
+          ? 'Điện thoại đã quên khóa, nhưng không liên lạc được với khóa. '
+                'Hãy đặt lại khóa trực tiếp trên cửa trước khi ghép đôi lại.'
+          : null;
+      _techError = lockStillPaired
+          ? 'Không gửi được lệnh CMD_UNPAIR tới khóa.'
           : null;
     });
     _scrollToBanner();
     _toast(
       lockStillPaired
-          ? 'Đã về chế độ Mô phỏng, nhưng khóa chưa được huỷ ghép đôi.'
-          : 'Đã huỷ ghép đôi. Đang ở chế độ Mô phỏng.',
+          ? 'Đã về Chế độ demo, nhưng khóa cần được đặt lại trên cửa.'
+          : 'Đã huỷ ghép đôi. Đang ở Chế độ demo.',
       error: lockStillPaired,
     );
   }
@@ -333,15 +371,15 @@ class _PairingScreenState extends State<PairingScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Khóa đang ghép đôi',
+                    'Khóa hiện tại',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Mỗi khóa chỉ ghép đôi với một điện thoại. Huỷ ghép đôi '
-                    'trước khi ghép khóa khác.',
+                    'Mỗi khóa chỉ dùng với một điện thoại. Hãy huỷ ghép đôi '
+                    'trước khi đổi sang khóa khác.',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -378,7 +416,7 @@ class _PairingScreenState extends State<PairingScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '1. Quét và chọn khóa',
+                          '1. Tìm khóa ở gần',
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
@@ -404,14 +442,16 @@ class _PairingScreenState extends State<PairingScreen> {
                   const SizedBox(height: 16),
                   if (locks == null)
                     Text(
-                      _scanning ? 'Đang quét khóa thông minh gần đây…' : 'Nhấn "Quét khóa" để tìm khóa đang ở chế độ thiết lập (SETUP).',
+                      _scanning
+                          ? 'Đang tìm khóa ở gần…'
+                          : 'Bật chế độ ghép đôi trên khóa rồi nhấn "Quét khóa".',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
                     )
                   else if (locks.isEmpty)
                     Text(
-                      'Không tìm thấy khóa nào gần đây. Kiểm tra khóa đã bật chế độ thiết lập rồi quét lại.',
+                      'Chưa thấy khóa nào ở gần. Hãy đứng gần cửa rồi thử lại.',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -450,15 +490,15 @@ class _PairingScreenState extends State<PairingScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '2. Ghép đôi Bluetooth',
+                    '2. Kết nối với khóa',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Nhấn "Ghép đôi". Hệ điều hành sẽ hỏi mã 6 chữ số đang '
-                    'hiển thị trên màn hình OLED của ${selected.name}.',
+                    'Nhấn "Ghép đôi", sau đó nhập 6 số hiện trên màn hình '
+                    'khóa ${selected.name}.',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -480,7 +520,7 @@ class _PairingScreenState extends State<PairingScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'OLED giả lập: ${_groupPasskey(mockPasskey)}',
+                              'Mã 6 số trên khóa (demo): ${_groupPasskey(mockPasskey)}',
                               key: const ValueKey('mock-oled-passkey'),
                               style: theme.textTheme.titleSmall?.copyWith(
                                 color: colors.onSurfaceVariant,
@@ -515,15 +555,49 @@ class _PairingScreenState extends State<PairingScreen> {
         ],
         const SizedBox(height: 16),
         Text(
-          'Khóa chủ 32 byte nhận từ RESP_PROVISION_SEED được lưu trong bộ nhớ '
-          'an toàn và không bao giờ hiển thị.',
+          'Mã bảo mật của khóa được lưu riêng trên điện thoại và không bao '
+          'giờ hiển thị.',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: colors.onSurfaceVariant,
           ),
         ),
+        const SizedBox(height: 16),
+        TechnicalDetailsCard(
+          tileKey: const ValueKey('pairing-tech-details'),
+          entries: _technicalEntries(),
+        ),
       ],
     );
+  }
+
+  List<({String label, String value})> _technicalEntries() {
+    final entries = <({String label, String value})>[
+      (
+        label: 'Lệnh ghép đôi / huỷ ghép đôi',
+        value:
+            'CMD_PROVISION_INIT → RESP_PROVISION_SEED → '
+            'CMD_PROVISION_CONFIRM; CMD_UNPAIR',
+      ),
+    ];
+    final deviceId = _result?.deviceId ?? widget.pairedDeviceId;
+    if (deviceId != null) {
+      final hex = deviceId.toRadixString(16).toUpperCase().padLeft(8, '0');
+      entries.add((label: 'Mã thiết bị (device_id)', value: '0x$hex'));
+    }
+    final locks = _locks;
+    if (locks != null && locks.isNotEmpty) {
+      final lines = [
+        for (final l in locks)
+          '${l.name} · MAC ${l.id} · ${l.rssi} dBm · '
+              '${l.inSetupMode ? 'SETUP (0x00)' : 'PROVISIONED (0x01)'}',
+      ];
+      entries.add((label: 'Thiết bị đã quét', value: lines.join('\n')));
+    }
+    if (_techError != null) {
+      entries.add((label: 'Lỗi kỹ thuật gần nhất', value: _techError!));
+    }
+    return entries;
   }
 
   static String _groupPasskey(String code) =>
@@ -564,21 +638,20 @@ class _MockSystemPairingDialogState extends State<_MockSystemPairingDialog> {
     return AlertDialog(
       key: const ValueKey('os-pairing-dialog'),
       icon: const Icon(Icons.bluetooth_rounded),
-      title: const Text('Yêu cầu ghép đôi Bluetooth'),
+      title: const Text('Ghép đôi Bluetooth'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Hộp thoại hệ thống (giả lập)',
+            'Cửa sổ xác nhận của điện thoại (demo)',
             style: theme.textTheme.labelSmall?.copyWith(
               color: colors.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            '"${widget.lockName}" muốn ghép đôi. Nhập mã hiển thị trên '
-            'thiết bị.',
+            'Nhập mã 6 số đang hiện trên khóa "${widget.lockName}".',
           ),
           const SizedBox(height: 16),
           TextField(
@@ -589,7 +662,7 @@ class _MockSystemPairingDialogState extends State<_MockSystemPairingDialog> {
             maxLength: 6,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             decoration: const InputDecoration(
-              labelText: 'Mã ghép đôi',
+              labelText: 'Mã 6 số',
               counterText: '',
             ),
             style: const TextStyle(
@@ -655,27 +728,21 @@ class _StatusBanner extends StatelessWidget {
       accent = colors.primary;
       icon = Icons.verified_rounded;
       title = 'Ghép đôi thành công';
-      subtitle =
-          '${result!.lockName} (0x${result!.deviceIdHex}) · '
-          'Đã lưu khóa chủ vào bộ nhớ an toàn';
+      subtitle = 'Đã kết nối với ${result!.lockName} và lưu khóa trên máy.';
     } else if (pairedDeviceId != null) {
-      final hex = pairedDeviceId!
-          .toRadixString(16)
-          .toUpperCase()
-          .padLeft(8, '0');
       bg = colors.primaryContainer;
       fg = colors.onPrimaryContainer;
       accent = colors.primary;
       icon = Icons.verified_user_outlined;
-      title = 'Đã kết nối khóa';
-      subtitle = 'Thiết bị 0x$hex · Khóa chủ đang lưu trong bộ nhớ an toàn';
+      title = 'Khóa đang kết nối';
+      subtitle = 'Thông tin khóa đang được lưu an toàn trên điện thoại này.';
     } else {
       bg = colors.surfaceContainerHigh;
       fg = colors.onSurfaceVariant;
       accent = colors.onSurfaceVariant;
       icon = Icons.bluetooth_searching_rounded;
-      title = 'Chưa kết nối khóa';
-      subtitle = 'Bật chế độ thiết lập trên khóa rồi quét để bắt đầu ghép đôi.';
+      title = 'Chưa ghép đôi khóa';
+      subtitle = 'Bật chế độ ghép đôi trên khóa rồi nhấn Quét khóa.';
     }
 
     return Semantics(
@@ -767,7 +834,7 @@ class _LockTile extends StatelessWidget {
         ),
         child: Icon(
           setup ? Icons.lock_open_rounded : Icons.lock_rounded,
-          semanticLabel: setup ? 'Chế độ thiết lập' : 'Đã có chủ',
+          semanticLabel: setup ? 'Sẵn sàng ghép đôi' : 'Khóa đã có chủ',
           color: setup ? colors.primary : colors.onSurfaceVariant,
         ),
       ),
@@ -779,12 +846,8 @@ class _LockTile extends StatelessWidget {
         ),
       ),
       subtitle: Text(
-        '${lock.id} · ${lock.rssi} dBm · '
-        '${setup ? 'Chế độ thiết lập' : 'Đã có chủ'}',
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: subFg,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
+        setup ? 'Sẵn sàng ghép đôi' : 'Khóa đã có chủ',
+        style: theme.textTheme.bodySmall?.copyWith(color: subFg),
       ),
       trailing: selected
           ? Icon(

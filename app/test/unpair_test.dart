@@ -326,8 +326,8 @@ void main() {
       expect(await CredentialStore(secrets).load(), isNotNull);
 
       await _tapUnpair(tester, confirm: true);
-      expect(find.text('Mô phỏng'), findsOneWidget);
-      expect(find.text('Chưa kết nối khóa'), findsOneWidget);
+      expect(find.text('Chế độ demo'), findsOneWidget);
+      expect(find.text('Chưa ghép đôi khóa'), findsOneWidget);
       expect(find.byKey(const ValueKey('unpair')), findsNothing);
       expect(await CredentialStore(secrets).load(), isNull);
       expect(await _inSetup(mock), isTrue);
@@ -378,9 +378,10 @@ void main() {
 
       await _openPairingTab(tester);
       await _tapUnpair(tester, confirm: true);
-      expect(find.text('Mô phỏng'), findsOneWidget);
+      expect(find.text('Chế độ demo'), findsOneWidget);
       expect(find.text('Chưa báo được cho khóa'), findsOneWidget);
-      expect(find.textContaining('reset khóa'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('đặt lại khóa'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('CMD_UNPAIR'), findsNothing);
       expect(await CredentialStore(secrets).load(), isNull);
 
       await tester.tap(find.byIcon(Icons.history_rounded));

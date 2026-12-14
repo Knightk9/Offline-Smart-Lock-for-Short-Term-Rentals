@@ -258,7 +258,7 @@ class _HomeState extends State<_Home> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: Text(
-              _simulation ? 'Mô phỏng' : 'Đã ghép đôi',
+              _simulation ? 'Chế độ demo' : 'Đã ghép đôi',
               style: theme.textTheme.labelMedium?.copyWith(
                 color: colors.onSecondaryContainer,
                 fontWeight: FontWeight.w600,

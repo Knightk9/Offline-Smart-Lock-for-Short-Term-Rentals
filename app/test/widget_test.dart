@@ -45,7 +45,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(_app(MockLockTransport()));
     await tester.pumpAndSettle();
-    expect(find.text('Mô phỏng'), findsOneWidget);
+    expect(find.text('Chế độ demo'), findsOneWidget);
     expect(find.text('Chưa tạo PIN'), findsOneWidget);
     await _generate(tester);
     await tester.pumpAndSettle();
@@ -59,7 +59,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nhập sai PIN'), findsOneWidget);
     expect(find.text('1–6 / 8'), findsOneWidget);
-    expect(find.text('Đã xác minh'), findsOneWidget);
+    expect(find.text('Nhật ký nguyên vẹn'), findsOneWidget);
     // Newest first: page 1 holds records 7..2, top to bottom.
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('log-7'))).dy,
@@ -89,7 +89,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('Chưa có sự kiện.'), findsOneWidget);
+    expect(find.text('Chưa có hoạt động nào.'), findsOneWidget);
     expect(find.byTooltip('Trang sau'), findsNothing);
   });
 
@@ -103,15 +103,16 @@ void main() {
     await tester.pumpWidget(_app(MockLockTransport()));
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('Đã xác minh'), findsOneWidget);
-    expect(find.text('8 bản ghi · chuỗi hash nguyên vẹn'), findsOneWidget);
+    expect(find.text('Nhật ký nguyên vẹn'), findsOneWidget);
+    expect(find.text('8 mục · chưa bị chỉnh sửa'), findsOneWidget);
+    expect(find.textContaining('hash'), findsNothing);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
 
-    await tester.tap(find.text('Giả lập log bị sửa'));
+    await tester.tap(find.text('Thử sửa nhật ký'));
     await tester.pumpAndSettle();
-    expect(find.text('Đã xác minh'), findsNothing);
-    expect(find.text('Nhật ký đã bị sửa'), findsOneWidget);
-    expect(find.text('1 bản ghi sai chuỗi hash'), findsOneWidget);
+    expect(find.text('Nhật ký nguyên vẹn'), findsNothing);
+    expect(find.text('Phát hiện sửa đổi'), findsOneWidget);
+    expect(find.text('1 mục có dấu hiệu bị chỉnh sửa'), findsOneWidget);
     // The failed attempt (record 2) now reads as a normal PIN unlock, with a
     // success icon, yet the chain still flags it.
     final tampered = find.byKey(const ValueKey('log-2'));
@@ -141,12 +142,26 @@ void main() {
     final context = tester.element(tampered);
     expect(tile.tileColor, Theme.of(context).colorScheme.errorContainer);
 
-    await tester.tap(find.text('Khôi phục log gốc'));
+    // Expanding Chi tiết kỹ thuật reveals chain hash and command details.
+    final techTile = find.byKey(const ValueKey('log-tech-details'));
+    await tester.scrollUntilVisible(
+      techTile,
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(techTile);
     await tester.pumpAndSettle();
-    expect(find.text('Đã xác minh'), findsOneWidget);
+    expect(find.textContaining('CMD_GET_LOGS'), findsOneWidget);
+    expect(find.textContaining('Sai chuỗi hash'), findsOneWidget);
+
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Khôi phục nhật ký gốc'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nhật ký nguyên vẹn'), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     expect(find.text('Nhập sai PIN'), findsOneWidget);
-    expect(find.text('Giả lập log bị sửa'), findsOneWidget);
+    expect(find.text('Thử sửa nhật ký'), findsOneWidget);
   });
 
   testWidgets('opens the page holding the first broken record', (tester) async {
@@ -158,7 +173,7 @@ void main() {
     await tester.pumpWidget(_app(mock));
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('Nhật ký đã bị sửa'), findsOneWidget);
+    expect(find.text('Phát hiện sửa đổi'), findsOneWidget);
     // Record 20 of 0..49 is row 30 when newest comes first.
     expect(find.text('25–30 / 50'), findsOneWidget);
     expect(
@@ -168,7 +183,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.textContaining('Sai chuỗi hash'), findsOneWidget);
+    expect(find.textContaining('Có dấu hiệu bị chỉnh sửa'), findsAtLeastNWidgets(1));
   });
 
   testWidgets('PIN screen: duration picker, permanent PIN with leading zero', (
@@ -242,11 +257,11 @@ void main() {
     expect(subtitle(2), startsWith('Không rõ · ')); // PIN_FAIL
     expect(subtitle(6), isNot(contains('Không rõ'))); // BLE: no guest
     expect(
-      find.text('Chưa có PIN còn hạn để giả lập khách mở khóa.'),
+      find.text('Hãy tạo một mã PIN còn hạn để thử khách mở khóa.'),
       findsNothing,
     );
 
-    await tester.tap(find.text('Giả lập khách mở khóa'));
+    await tester.tap(find.text('Thử khách mở khóa'));
     await tester.pumpAndSettle();
     // The new record is on top of page 1, stamped with the current time.
     expect(find.text('1–6 / 9'), findsOneWidget);
@@ -270,7 +285,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Đã xác minh'), findsOneWidget);
+    expect(find.text('Nhật ký nguyên vẹn'), findsOneWidget);
   });
 
   testWidgets('guest unlock is disabled without a PIN valid right now', (
@@ -297,10 +312,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
 
-    final button = find.widgetWithText(OutlinedButton, 'Giả lập khách mở khóa');
+    final button = find.widgetWithText(OutlinedButton, 'Thử khách mở khóa');
     expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
     expect(
-      find.text('Chưa có PIN còn hạn để giả lập khách mở khóa.'),
+      find.text('Hãy tạo một mã PIN còn hạn để thử khách mở khóa.'),
       findsOneWidget,
     );
 

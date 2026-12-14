@@ -221,7 +221,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(storage.reads, 1); // The paired book is loading...
     expect(find.text('Ghép đôi thành công'), findsOneWidget);
-    expect(find.text('Mô phỏng'), findsOneWidget); // ...so no switch yet.
+    expect(find.text('Chế độ demo'), findsOneWidget); // ...so no switch yet.
 
     storage.release();
     await tester.pumpAndSettle();
@@ -585,19 +585,24 @@ void main() {
           _buildApp(transport: transport, secrets: secrets),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Mô phỏng'), findsOneWidget);
+        expect(find.text('Chế độ demo'), findsOneWidget);
 
         // Open Pairing tab.
         await tester.tap(find.byIcon(Icons.bluetooth_rounded));
         await tester.pumpAndSettle();
         expect(find.text('Ghép đôi khóa'), findsOneWidget);
-        expect(find.text('Chưa kết nối khóa'), findsOneWidget);
+        expect(find.text('Chưa ghép đôi khóa'), findsOneWidget);
+        expect(find.textContaining('RESP_'), findsNothing);
+        expect(find.textContaining('CMD_'), findsNothing);
+        expect(find.textContaining('byte'), findsNothing);
 
         // Scan locks.
         await tester.tap(find.byKey(const ValueKey('scan-locks')));
         await tester.pumpAndSettle();
         expect(find.text('SmartLock-B2C3'), findsOneWidget);
         expect(find.text('SmartLock-AD02'), findsOneWidget);
+        expect(find.textContaining('dBm'), findsNothing);
+        expect(find.textContaining('24:6F:28:A1:B2:C3'), findsNothing);
 
         // Tapping an already-provisioned lock refuses selection.
         await tester.tap(find.byKey(const ValueKey('lock-24:6F:28:DE:AD:02')));
@@ -625,17 +630,31 @@ void main() {
         // Enter wrong 6-digit passkey -> failure banner, nothing saved.
         await submitPasskey('111111');
         expect(find.text('Ghép đôi thất bại'), findsOneWidget);
-        expect(find.textContaining('sai passkey'), findsAtLeastNWidgets(1));
+        expect(
+          find.textContaining('6 số trên màn hình khóa'),
+          findsAtLeastNWidgets(1),
+        );
         expect(transport.isBonded('24:6F:28:A1:B2:C3'), isFalse);
         expect(await CredentialStore(secrets).load(), isNull);
-        expect(find.text('Mô phỏng'), findsOneWidget);
+        expect(find.text('Chế độ demo'), findsOneWidget);
 
         // Enter the correct OLED passkey -> success banner, seed saved, app updated.
         await submitPasskey('482915');
         expect(find.text('Ghép đôi thành công'), findsOneWidget);
-        expect(find.textContaining('0x28A1B2C3'), findsOneWidget);
         expect(find.text('Đã ghép đôi'), findsOneWidget);
-        expect(find.text('Mô phỏng'), findsNothing);
+        expect(find.text('Chế độ demo'), findsNothing);
+
+        // Technical details are hidden until expanded.
+        expect(find.textContaining('0x28A1B2C3'), findsNothing);
+        final techTile = find.byKey(const ValueKey('pairing-tech-details'));
+        await tester.ensureVisible(techTile);
+        await tester.pumpAndSettle();
+        await tester.tap(techTile);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('0x28A1B2C3'), findsOneWidget);
+        expect(find.textContaining('RESP_PROVISION_SEED'), findsOneWidget);
+        expect(find.textContaining('24:6F:28:A1:B2:C3'), findsOneWidget);
+        expect(find.textContaining('-48 dBm'), findsOneWidget);
 
         // Verify seed is saved in secure storage and NEVER shown in UI.
         final saved = await CredentialStore(secrets).load();
@@ -717,13 +736,13 @@ void main() {
 
       expect(find.text('Ghép đôi thất bại'), findsOneWidget);
       expect(
-        find.textContaining('Không lưu được khóa chủ vào bộ nhớ an toàn'),
+        find.textContaining('Không lưu được thông tin khóa trên điện thoại'),
         findsAtLeastNWidgets(1),
       );
-      expect(find.text('Mô phỏng'), findsOneWidget);
+      expect(find.text('Chế độ demo'), findsOneWidget);
     });
 
-    testWidgets('lock refusing CONFIRM shows failure and stays in Mô phỏng', (
+    testWidgets('lock refusing CONFIRM shows failure and stays in Chế độ demo', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(360, 900);
@@ -744,11 +763,27 @@ void main() {
 
       expect(find.text('Ghép đôi thất bại'), findsOneWidget);
       expect(
+        find.textContaining('Khóa chưa xác nhận ghép đôi'),
+        findsAtLeastNWidgets(1),
+      );
+      expect(find.textContaining('CMD_PROVISION_CONFIRM'), findsNothing);
+      expect(find.text('Chế độ demo'), findsOneWidget);
+      expect(await CredentialStore(secrets).load(), isNull);
+
+      // Technical details carry the raw command error once expanded.
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+      final techTile = find.byKey(const ValueKey('pairing-tech-details'));
+      await tester.scrollUntilVisible(
+        techTile,
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(techTile);
+      await tester.pumpAndSettle();
+      expect(
         find.textContaining('CMD_PROVISION_CONFIRM'),
         findsAtLeastNWidgets(1),
       );
-      expect(find.text('Mô phỏng'), findsOneWidget);
-      expect(await CredentialStore(secrets).load(), isNull);
     });
 
     testWidgets('shows failure banner when scanning fails', (tester) async {
@@ -770,7 +805,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('scan-locks')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Quét khóa thất bại'), findsOneWidget);
+      expect(find.text('Không tìm được khóa'), findsOneWidget);
     });
   });
 }

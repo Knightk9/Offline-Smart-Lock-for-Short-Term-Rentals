@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../crypto/offline_pin.dart';
 import '../guests/guest_book.dart';
+import 'technical_details_card.dart';
 
 class PinScreen extends StatefulWidget {
   const PinScreen({
@@ -342,11 +343,26 @@ class _PinScreenState extends State<PinScreen> {
         ),
         const SizedBox(height: 16),
         Text(
-          'Mã tạo offline, khóa tự kiểm tra theo giờ UTC.',
+          'Tạo mã ngay cả khi không có mạng; khóa tự kiểm tra theo giờ hiện tại.',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: colors.onSurfaceVariant,
           ),
+        ),
+        const SizedBox(height: 16),
+        TechnicalDetailsCard(
+          tileKey: const ValueKey('pin-tech-details'),
+          entries: [
+            (
+              label: 'Mã thiết bị (device_id)',
+              value:
+                  '0x${widget.deviceId.toRadixString(16).toUpperCase().padLeft(8, '0')}',
+            ),
+            (
+              label: 'Mốc giờ bắt đầu (UTC)',
+              value: 'T = $_startHour (${_startUtc.toIso8601String()})',
+            ),
+          ],
         ),
       ],
     );
