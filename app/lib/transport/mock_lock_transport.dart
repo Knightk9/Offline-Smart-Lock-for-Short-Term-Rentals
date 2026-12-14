@@ -81,7 +81,6 @@ final class MockLockTransport implements LockTransport {
     this.latency = Duration.zero,
     List<MockLockDevice>? scanDevices,
     this.failScan = false,
-    this.forcedProvisionErrorCode,
     this.forcedConfirmErrorCode,
     this.bondingPrompt,
     Random? secureRandom,
@@ -107,7 +106,6 @@ final class MockLockTransport implements LockTransport {
   final List<MockLockDevice> _devices;
   final Random _secureRandom;
   bool failScan;
-  int? forcedProvisionErrorCode;
 
   /// When set, `CMD_PROVISION_CONFIRM` is answered with this `RESP_ERR`.
   int? forcedConfirmErrorCode;
@@ -216,18 +214,6 @@ final class MockLockTransport implements LockTransport {
         protocolErrorCode: BleErrorCode.invalidState,
       );
     }
-    final forcedError = forcedProvisionErrorCode;
-    if (forcedError != null) {
-      throw ProvisioningException(
-        forcedError == BleErrorCode.invalidState
-            ? ProvisioningFailure.invalidState
-            : ProvisioningFailure.protocolError,
-        'Khóa từ chối lệnh CMD_PROVISION_INIT (mã lỗi 0x'
-        '${forcedError.toRadixString(16).toUpperCase().padLeft(2, '0')}).',
-        protocolErrorCode: forcedError,
-      );
-    }
-
     // Build exact 52-byte RESP_PROVISION_SEED (0x81) payload (SPEC §3.3):
     // master_seed[32B] || confirm_nonce[16B] || device_id[4B, uint32_LE]
     final payload = Uint8List(ProvisionSeed.payloadSize);
