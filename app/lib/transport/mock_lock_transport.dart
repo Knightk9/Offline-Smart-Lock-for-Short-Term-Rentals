@@ -121,6 +121,10 @@ final class MockLockTransport implements LockTransport {
   /// sync and skips [latency].
   bool _midSync = false;
 
+  /// `rtc_trusted` reported in `RESP_NONCE`; false after [simulateRtcTamper].
+  bool get rtcTrusted => _rtcTrusted;
+  bool _rtcTrusted = true;
+
   /// BLE keys of the lock's current seed (demo seed until paired).
   BleKeys get _activeKeys => BleKeys.derive(_activeMasterSeed, _activeDeviceId);
 
@@ -385,7 +389,7 @@ final class MockLockTransport implements LockTransport {
       payload[i] = _random.nextInt(256);
     }
     payload[16] = 0; // Mock lock state.
-    payload[17] = 1; // RTC trusted.
+    payload[17] = _rtcTrusted ? 1 : 0;
     payload.setRange(18, 26, _anchor);
     _sessionNonce = payload.sublist(0, 16);
     return LockHello.fromPayload(payload);
@@ -504,6 +508,25 @@ final class MockLockTransport implements LockTransport {
   /// record it wrote. Wraps like the real ring buffer at 200 records.
   void simulatePinUnlock(String pin, {DateTime? at}) {
     final kPin = deriveKPin(_activeMasterSeed, _activeDeviceId);
+    _appendRecord(0x02, 0, pinHash8(kPin, pin).sublist(0, 4), at: at);
+  }
+
+  /// Demo: the RTC backup battery was pulled (SPEC §5, Attack 4). Like the
+  /// firmware, the lock stops trusting its clock (`rtc_trusted = false`,
+  /// so Duration and One-time PINs are refused until `CMD_SYNC_TIME`) and
+  /// logs `0x08 RTC_TAMPER`.
+  void simulateRtcTamper({DateTime? at}) {
+    _rtcTrusted = false;
+    _appendRecord(0x08, 0, Uint8List(4), at: at);
+  }
+
+  /// Appends a correctly chained record, as the lock itself would.
+  void _appendRecord(
+    int eventType,
+    int resultCode,
+    List<int> shortId, {
+    DateTime? at,
+  }) {
     final previous = _pristine.isEmpty
         ? _pristineAnchor
         : Uint8List.sublistView(_pristine.last, 12);
@@ -515,9 +538,9 @@ final class MockLockTransport implements LockTransport {
     ByteData.sublistView(record)
       ..setUint16(0, (_oldestLogId + _pristine.length) & 0xffff, Endian.little)
       ..setUint32(2, ts, Endian.little)
-      ..setUint8(6, 0x02)
-      ..setUint8(7, 0);
-    record.setAll(8, pinHash8(kPin, pin).sublist(0, 4));
+      ..setUint8(6, eventType)
+      ..setUint8(7, resultCode);
+    record.setAll(8, shortId);
     record.setRange(12, 20, sha256([...previous, ...record.take(12)]));
     if (_pristine.length == LogPage.capacity) {
       _pristineAnchor = Uint8List.sublistView(_pristine.removeAt(0), 12);

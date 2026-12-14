@@ -273,6 +273,10 @@ class _LogScreenState extends State<LogScreen> {
               ),
               const SizedBox(height: 16),
               _VerifyBanner(result),
+              if (!result.hello.rtcTrusted) ...[
+                const SizedBox(height: 16),
+                const _RtcBanner(),
+              ],
               if (mock != null) ...[
                 const SizedBox(height: 16),
                 _DemoControls(
@@ -292,6 +296,12 @@ class _LogScreenState extends State<LogScreen> {
                   onGuestUnlock: usable == null || _syncing
                       ? null
                       : () => _simulateGuestUnlock(mock),
+                  onRtcTamper: !mock.rtcTrusted || _syncing
+                      ? null
+                      : () {
+                          mock.simulateRtcTamper(at: widget.clock());
+                          _sync(announce: false);
+                        },
                 ),
                 if (usable == null) ...[
                   const SizedBox(height: 8),
@@ -486,11 +496,15 @@ class _DemoControls extends StatelessWidget {
     required this.onTamper,
     required this.onRestore,
     required this.onGuestUnlock,
+    required this.onRtcTamper,
   });
   final bool tampered;
   final VoidCallback? onTamper;
   final VoidCallback? onRestore;
   final VoidCallback? onGuestUnlock;
+
+  /// Pulls the mock lock's RTC battery; null once its clock is untrusted.
+  final VoidCallback? onRtcTamper;
 
   @override
   Widget build(BuildContext context) {
@@ -515,7 +529,61 @@ class _DemoControls extends StatelessWidget {
             icon: const Icon(Icons.bug_report_outlined),
             label: const Text('Thử sửa nhật ký'),
           ),
+        OutlinedButton.icon(
+          key: const ValueKey('rtc-tamper'),
+          onPressed: onRtcTamper,
+          icon: const Icon(Icons.battery_alert_rounded),
+          label: const Text('Thử tháo pin đồng hồ'),
+        ),
       ],
+    );
+  }
+}
+
+/// The lock reported `rtc_trusted = false` in `RESP_NONCE` (SPEC §5,
+/// Attack 4): time-limited PINs are refused until the clock is synced.
+class _RtcBanner extends StatelessWidget {
+  const _RtcBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      key: const ValueKey('rtc-untrusted'),
+      color: colors.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.schedule_rounded, color: colors.onErrorContainer),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Đồng hồ của khóa bị sai giờ',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: colors.onErrorContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Mã PIN có thời hạn và mã PIN dùng một lần tạm thời '
+                    'không mở được khóa. Hãy đồng bộ lại giờ cho khóa.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onErrorContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
