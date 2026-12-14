@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../crypto/ble_frame.dart';
+import '../demo_mode.dart';
 import '../guests/guest_book.dart';
 import '../lock/lock_client.dart';
 import '../logs/log_events.dart';
@@ -201,9 +202,12 @@ class _LogScreenState extends State<LogScreen> {
   static String _hex(List<int> bytes) =>
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
+  /// The mock lock, only in a DEMO build: demo buttons show only then.
   MockLockTransport? get _mock {
     final transport = widget.transport;
-    return transport is MockLockTransport ? transport : null;
+    return DemoMode.enabled && transport is MockLockTransport
+        ? transport
+        : null;
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../demo_mode.dart';
 import '../pairing/pairing_service.dart';
 import '../security/credential_store.dart';
 import '../transport/lock_transport.dart';
@@ -251,8 +252,9 @@ class _PairingScreenState extends State<PairingScreen> {
           key: const ValueKey('unpair-dialog'),
           icon: const Icon(Icons.link_off_rounded),
           title: const Text('Huỷ ghép đôi?'),
-          content: const Text(
-            'Điện thoại sẽ quên khóa này và chuyển về Chế độ demo.\n\n'
+          content: Text(
+            'Điện thoại sẽ quên khóa này'
+            '${DemoMode.enabled ? ' và chuyển về Chế độ demo' : ''}.\n\n'
             'Với khóa thật, khóa cũng sẽ được đặt lại để ghép với điện thoại '
             'mới. Các mã PIN đã gửi vẫn dùng được cho đến khi khóa đặt lại xong.',
           ),
@@ -311,12 +313,13 @@ class _PairingScreenState extends State<PairingScreen> {
           : null;
     });
     _scrollToBanner();
-    _toast(
-      lockStillPaired
-          ? 'Đã về Chế độ demo, nhưng khóa cần được đặt lại trên cửa.'
-          : 'Đã huỷ ghép đôi. Đang ở Chế độ demo.',
-      error: lockStillPaired,
-    );
+    _toast(switch ((lockStillPaired, DemoMode.enabled)) {
+      (true, true) =>
+        'Đã về Chế độ demo, nhưng khóa cần được đặt lại trên cửa.',
+      (true, false) => 'Đã huỷ ghép đôi, nhưng khóa cần được đặt lại trên cửa.',
+      (false, true) => 'Đã huỷ ghép đôi. Đang ở Chế độ demo.',
+      (false, false) => 'Đã huỷ ghép đôi.',
+    }, error: lockStillPaired);
   }
 
   void _toast(String message, {bool error = false}) {

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'crypto/ble_frame.dart';
+import 'demo_mode.dart';
 import 'crypto/offline_pin.dart';
 import 'guests/encrypted_guest_storage.dart';
 import 'guests/guest_book.dart';
@@ -83,6 +84,8 @@ Future<AppSetup> loadAppSetup({
         : BleKeys.derive(paired.masterSeed, paired.deviceId),
     pinEngine: OfflinePinEngine(kPin: kPin),
     transport: switch (paired) {
+      // Without the DEMO build flag the mock lock is never used.
+      _ when !DemoMode.enabled => const BleUnavailableTransport(),
       null => MockLockTransport(latency: mockLatency),
       // Paired with the mock lock: rebuild it as paired, not as a real lock.
       LockCredentials(simulated: true) =>

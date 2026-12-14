@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_setup.dart';
 import 'crypto/ble_frame.dart';
 import 'crypto/offline_pin.dart';
+import 'demo_mode.dart';
 import 'guests/guest_book.dart';
 import 'pairing/pairing_service.dart';
 import 'screens/log_screen.dart';
@@ -10,6 +11,7 @@ import 'screens/pairing_screen.dart';
 import 'screens/pin_screen.dart';
 import 'security/credential_store.dart';
 import 'security/secret_store.dart';
+import 'transport/ble_unavailable_transport.dart';
 import 'transport/lock_transport.dart';
 import 'transport/mock_lock_transport.dart';
 
@@ -238,7 +240,8 @@ class _HomeState extends State<_Home> {
   }
 
   /// Back to simulation right away: demo seed, demo guest book view, and a
-  /// mock lock (the current one if it is already a mock).
+  /// mock lock (the current one if it is already a mock). Without the DEMO
+  /// build flag there is no mock lock: BLE only.
   Future<void> _onUnpaired(UnpairResult result) async {
     final kPin = deriveKPin(
       MockLockTransport.demoMasterSeed,
@@ -254,7 +257,9 @@ class _HomeState extends State<_Home> {
       _keys = MockLockTransport.demoKeys;
       _pinEngine = OfflinePinEngine(kPin: kPin);
       _guestBook = nextBook;
-      _transport = current is MockLockTransport
+      _transport = !DemoMode.enabled
+          ? const BleUnavailableTransport()
+          : current is MockLockTransport
           ? current
           : widget.simulationTransport();
     });
@@ -281,7 +286,11 @@ class _HomeState extends State<_Home> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: Text(
-              _simulation ? 'Chế độ demo' : 'Đã ghép đôi',
+              !_simulation
+                  ? 'Đã ghép đôi'
+                  : DemoMode.enabled
+                  ? 'Chế độ demo'
+                  : 'Chưa ghép đôi',
               style: theme.textTheme.labelMedium?.copyWith(
                 color: colors.onSecondaryContainer,
                 fontWeight: FontWeight.w600,
