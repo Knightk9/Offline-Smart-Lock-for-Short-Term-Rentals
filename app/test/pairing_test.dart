@@ -113,6 +113,8 @@ final class _ConfirmSpy implements LockTransport {
   Future<ProvisionSeed> provisionInit(String lockId) async =>
       lastSeed = await inner.provisionInit(lockId);
   @override
+  Future<Uint8List> unpair(Uint8List frame) => inner.unpair(frame);
+  @override
   Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) async {
     await onConfirm?.call(frame);
     final reply = await inner.provisionConfirm(lockId, frame);

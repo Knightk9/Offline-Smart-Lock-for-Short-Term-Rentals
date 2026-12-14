@@ -17,6 +17,7 @@ class PairingScreen extends StatefulWidget {
     required this.credentialStore,
     this.pairedDeviceId,
     this.onPaired,
+    this.onUnpaired,
   });
 
   final LockTransport transport;
@@ -28,6 +29,10 @@ class PairingScreen extends StatefulWidget {
   /// Invoked after `master_seed` and `device_id` have been saved in secure
   /// storage.
   final ValueChanged<PairingResult>? onPaired;
+
+  /// Invoked after the pairing data was wiped from secure storage; the app
+  /// should return to simulation before this completes.
+  final Future<void> Function(UnpairResult result)? onUnpaired;
 
   @override
   State<PairingScreen> createState() => _PairingScreenState();
@@ -43,6 +48,7 @@ class _PairingScreenState extends State<PairingScreen> {
   String? _error;
   bool _scanning = false;
   bool _pairing = false;
+  bool _unpairing = false;
 
   PairingService get _service => PairingService(
     transport: widget.transport,
@@ -199,6 +205,82 @@ class _PairingScreenState extends State<PairingScreen> {
     }
   }
 
+  Future<void> _unpair() async {
+    if (_unpairing) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return AlertDialog(
+          key: const ValueKey('unpair-dialog'),
+          icon: const Icon(Icons.link_off_rounded),
+          title: const Text('Huỷ ghép đôi?'),
+          content: const Text(
+            'Khóa chủ và mã thiết bị sẽ bị xoá khỏi điện thoại. Với khóa '
+            'thật, app gửi lệnh CMD_UNPAIR để khóa cũng xoá khóa chủ và về '
+            'chế độ thiết lập (SETUP).\n\n'
+            'Ứng dụng quay về chế độ Mô phỏng. PIN đã phát vẫn hoạt động trên '
+            'khóa cho tới khi khóa bị huỷ ghép đôi.',
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('unpair-cancel'),
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Giữ ghép đôi'),
+            ),
+            FilledButton(
+              key: const ValueKey('unpair-confirm'),
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.error,
+                foregroundColor: colors.onError,
+              ),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Huỷ ghép đôi'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _unpairing = true);
+    final UnpairResult result;
+    try {
+      result = await _service.unpair();
+    } on ProvisioningException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _unpairing = false;
+        _errorTitle = 'Huỷ ghép đôi thất bại';
+        _error = e.message;
+      });
+      _toast(e.message, error: true);
+      return;
+    }
+    await widget.onUnpaired?.call(result);
+    if (!mounted) return;
+    final lockStillPaired = !result.simulated && !result.lockNotified;
+    setState(() {
+      _unpairing = false;
+      _result = null;
+      _locks = null;
+      _selected = null;
+      _errorTitle = lockStillPaired ? 'Chưa báo được cho khóa' : null;
+      _error = lockStillPaired
+          ? 'Đã xoá khóa chủ trên điện thoại nhưng không gửi được CMD_UNPAIR. '
+                'Hãy reset khóa về chế độ thiết lập (SETUP) bằng tay trước khi '
+                'ghép đôi lại.'
+          : null;
+    });
+    _scrollToBanner();
+    _toast(
+      lockStillPaired
+          ? 'Đã về chế độ Mô phỏng, nhưng khóa chưa được huỷ ghép đôi.'
+          : 'Đã huỷ ghép đôi. Đang ở chế độ Mô phỏng.',
+      error: lockStillPaired,
+    );
+  }
+
   void _toast(String message, {bool error = false}) {
     final colors = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context)
@@ -243,78 +325,123 @@ class _PairingScreenState extends State<PairingScreen> {
           errorMessage: _error,
         ),
         const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '1. Quét và chọn khóa',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+        if (widget.pairedDeviceId != null)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Khóa đang ghép đôi',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Mỗi khóa chỉ ghép đôi với một điện thoại. Huỷ ghép đôi '
+                    'trước khi ghép khóa khác.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    key: const ValueKey('unpair'),
+                    onPressed: _unpairing ? null : _unpair,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.error,
+                    ),
+                    icon: _unpairing
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.link_off_rounded),
+                    label: Text(
+                      _unpairing ? 'Đang huỷ ghép đôi…' : 'Huỷ ghép đôi',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '1. Quét và chọn khóa',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
-                      key: const ValueKey('scan-locks'),
-                      onPressed: _scanning || _pairing ? null : _scan,
-                      icon: _scanning
-                          ? const SizedBox.square(
-                              key: ValueKey('scan-progress'),
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.bluetooth_searching_rounded),
-                      label: Text(_scanning ? 'Đang quét…' : 'Quét khóa'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                if (locks == null)
-                  Text(
-                    _scanning ? 'Đang quét khóa thông minh gần đây…' : 'Nhấn "Quét khóa" để tìm khóa đang ở chế độ thiết lập (SETUP).',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  )
-                else if (locks.isEmpty)
-                  Text(
-                    'Không tìm thấy khóa nào gần đây. Kiểm tra khóa đã bật chế độ thiết lập rồi quét lại.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  )
-                else
-                  Column(
-                    children: [
-                      for (var i = 0; i < locks.length; i++) ...[
-                        if (i > 0)
-                          Divider(
-                            height: 1,
-                            indent: 16,
-                            endIndent: 16,
-                            color: colors.outlineVariant,
-                          ),
-                        _LockTile(
-                          lock: locks[i],
-                          selected: selected?.id == locks[i].id,
-                          onTap: _scanning || _pairing
-                              ? null
-                              : () => _selectLock(locks[i]),
-                        ),
-                      ],
+                      const SizedBox(width: 8),
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('scan-locks'),
+                        onPressed: _scanning || _pairing ? null : _scan,
+                        icon: _scanning
+                            ? const SizedBox.square(
+                                key: ValueKey('scan-progress'),
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.bluetooth_searching_rounded),
+                        label: Text(_scanning ? 'Đang quét…' : 'Quét khóa'),
+                      ),
                     ],
                   ),
-              ],
+                  const SizedBox(height: 16),
+                  if (locks == null)
+                    Text(
+                      _scanning ? 'Đang quét khóa thông minh gần đây…' : 'Nhấn "Quét khóa" để tìm khóa đang ở chế độ thiết lập (SETUP).',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    )
+                  else if (locks.isEmpty)
+                    Text(
+                      'Không tìm thấy khóa nào gần đây. Kiểm tra khóa đã bật chế độ thiết lập rồi quét lại.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    )
+                  else
+                    Column(
+                      children: [
+                        for (var i = 0; i < locks.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              indent: 16,
+                              endIndent: 16,
+                              color: colors.outlineVariant,
+                            ),
+                          _LockTile(
+                            lock: locks[i],
+                            selected: selected?.id == locks[i].id,
+                            onTap: _scanning || _pairing
+                                ? null
+                                : () => _selectLock(locks[i]),
+                          ),
+                        ],
+                      ],
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
-        if (selected != null) ...[
+        if (selected != null && widget.pairedDeviceId == null) ...[
           const SizedBox(height: 16),
           Card(
             child: Padding(

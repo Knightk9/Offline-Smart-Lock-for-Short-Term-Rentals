@@ -112,6 +112,12 @@ final class MockLockTransport implements LockTransport {
   /// When set, `CMD_PROVISION_CONFIRM` is answered with this `RESP_ERR`.
   int? forcedConfirmErrorCode;
 
+  /// The device this app is provisioned with, if any.
+  MockLockDevice? _paired;
+
+  /// Session nonce from the last [hello]; single-use.
+  Uint8List? _sessionNonce;
+
   /// Provisioning started by [provisionInit] and awaiting confirmation.
   final _pending = <String, ({ProvisionSeed seed, MockLockDevice device})>{};
 
@@ -283,11 +289,16 @@ final class MockLockTransport implements LockTransport {
       return _respErr(BleErrorCode.invalidFrame);
     }
     pending.device.state = LockAdvertisingState.provisionedNormal;
+    _paired = pending.device;
     _activeMasterSeed = seed.masterSeed;
     _activeDeviceId = seed.deviceId;
+    return _respOk(codec, nonce, BleOpcode.cmdProvisionConfirm);
+  }
+
+  static Uint8List _respOk(BleFrameCodec codec, Uint8List nonce, int ack) {
     final ok = Uint8List(8);
     ByteData.sublistView(ok)
-      ..setUint8(0, BleOpcode.cmdProvisionConfirm) // ack_opcode
+      ..setUint8(0, ack) // ack_opcode
       ..setUint8(1, 0) // lock_state
       ..setUint16(2, 3900, Endian.little) // batt_mv
       ..setUint32(
@@ -303,6 +314,68 @@ final class MockLockTransport implements LockTransport {
     );
   }
 
+  /// Mock-only: after an app restart, puts the device with [deviceId] back
+  /// into the provisioned state with [masterSeed] (stands in for the lock
+  /// remembering its pairing).
+  void restorePairing({required Uint8List masterSeed, required int deviceId}) {
+    for (final device in _devices) {
+      if (device.deviceId == deviceId) {
+        device.state = LockAdvertisingState.provisionedNormal;
+        _paired = device;
+        _bonded.add(device.id);
+        break;
+      }
+    }
+    _activeMasterSeed = Uint8List.fromList(masterSeed);
+    _activeDeviceId = deviceId;
+  }
+
+  /// Mock-only: forgets the pairing on the lock side (back to `SETUP`, bond
+  /// removed, demo seed for simulated unlocks). Used to undo a pairing
+  /// with the mock lock without `CMD_UNPAIR`.
+  void resetPairing() {
+    final device = _paired;
+    if (device != null) {
+      device.state = LockAdvertisingState.unprovisionedSetup;
+      _bonded.remove(device.id);
+    }
+    _paired = null;
+    _sessionNonce = null;
+    _activeMasterSeed = demoMasterSeed;
+    _activeDeviceId = demoDeviceId;
+  }
+
+  /// Like the firmware: verify `CMD_UNPAIR` under the session nonce with
+  /// the paired keys, check "UNPR", wipe, and acknowledge.
+  @override
+  Future<Uint8List> unpair(Uint8List frame) async {
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    final nonce = _sessionNonce;
+    _sessionNonce = null;
+    if (nonce == null) return _respErr(BleErrorCode.nonceInvalid);
+    if (_paired == null) return _respErr(BleErrorCode.invalidState);
+    final codec = BleFrameCodec(
+      BleKeys.derive(_activeMasterSeed, _activeDeviceId),
+      random: _secureRandom,
+    );
+    final BleDecryptedFrame request;
+    try {
+      request = codec.decryptBleFrame(rawFrame: frame, nonce: nonce);
+    } on BleFrameException catch (e) {
+      return _respErr(e.error.code);
+    }
+    final magicOk =
+        request.plaintext.length == 4 &&
+        ByteData.sublistView(request.plaintext).getUint32(0, Endian.little) ==
+            unpairMagic;
+    if (request.opcode != BleOpcode.cmdUnpair || !magicOk) {
+      return _respErr(BleErrorCode.invalidFrame);
+    }
+    final reply = _respOk(codec, nonce, BleOpcode.cmdUnpair);
+    resetPairing();
+    return reply;
+  }
+
   @override
   Future<LockHello> hello() async {
     if (latency > Duration.zero) await Future<void>.delayed(latency);
@@ -313,6 +386,7 @@ final class MockLockTransport implements LockTransport {
     payload[16] = 0; // Mock lock state.
     payload[17] = 1; // RTC trusted.
     payload.setRange(18, 26, _anchor);
+    _sessionNonce = payload.sublist(0, 16);
     return LockHello.fromPayload(payload);
   }
 

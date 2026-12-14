@@ -40,6 +40,9 @@ final class _SpyTransport implements LockTransport {
   @override
   Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) =>
       inner.provisionConfirm(lockId, frame);
+
+  @override
+  Future<Uint8List> unpair(Uint8List frame) => inner.unpair(frame);
 }
 
 Future<void> _openLogs(WidgetTester tester, LockTransport transport) async {

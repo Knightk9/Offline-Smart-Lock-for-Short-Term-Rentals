@@ -29,4 +29,7 @@ final class BleUnavailableTransport implements LockTransport {
   @override
   Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) async =>
       _fail();
+
+  @override
+  Future<Uint8List> unpair(Uint8List frame) async => _fail();
 }

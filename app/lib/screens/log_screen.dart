@@ -44,6 +44,15 @@ class _LogScreenState extends State<LogScreen> {
       old.guestBook.removeListener(_onGuestsChanged);
       widget.guestBook.addListener(_onGuestsChanged);
     }
+    if (old.transport != widget.transport) {
+      // Another lock (e.g. back to the mock after unpairing): start over.
+      _result = null;
+      _syncedAt = null;
+      _failed = false;
+      _syncing = true;
+      _start = 0;
+      _run(announce: false);
+    }
   }
 
   @override
@@ -89,9 +98,10 @@ class _LogScreenState extends State<LogScreen> {
   /// Syncs the whole log, then opens the page of the first broken record.
   /// Keeps the previous result on screen until the new one arrives.
   Future<void> _run({required bool announce}) async {
+    final transport = widget.transport;
     try {
-      final result = await syncLogs(widget.transport);
-      if (!mounted) return;
+      final result = await syncLogs(transport);
+      if (!mounted || transport != widget.transport) return;
       final at = widget.clock();
       setState(() {
         _result = result;
@@ -107,7 +117,7 @@ class _LogScreenState extends State<LogScreen> {
       });
       if (announce) _toast(_syncedText(result, at));
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || transport != widget.transport) return;
       setState(() {
         _failed = true;
         _syncing = false;

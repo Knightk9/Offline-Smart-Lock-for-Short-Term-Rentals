@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../crypto/ble_frame.dart';
 import '../security/credential_store.dart';
 import '../transport/lock_transport.dart';
+import '../transport/mock_lock_transport.dart';
 
 /// Result of a completed pairing flow. [toString] never includes `master_seed`.
 final class PairingResult {
@@ -22,6 +23,18 @@ final class PairingResult {
   @override
   String toString() =>
       'PairingResult(lockName: $lockName, deviceId: 0x$deviceIdHex)';
+}
+
+/// Outcome of [PairingService.unpair]. The phone side is always wiped.
+final class UnpairResult {
+  const UnpairResult({required this.simulated, required this.lockNotified});
+
+  /// The pairing was with the mock lock (no `CMD_UNPAIR` needed).
+  final bool simulated;
+
+  /// A real lock acknowledged `CMD_UNPAIR` with `RESP_OK`. When false for a
+  /// real lock, it still holds the old seed and must be reset by hand.
+  final bool lockNotified;
 }
 
 /// Runs the owner pairing workflow: scan locks, bond at the OS level (the
@@ -105,6 +118,7 @@ final class PairingService {
       credentials = LockCredentials(
         deviceId: seed.deviceId,
         masterSeed: seed.masterSeed,
+        simulated: transport is MockLockTransport,
       );
     } on Object {
       throw const ProvisioningException(
@@ -212,5 +226,65 @@ final class PairingService {
       ProvisioningFailure.confirmFailed,
       _confirmFailedMessage,
     );
+  }
+
+  /// Undoes pairing. A real lock gets `CMD_UNPAIR` ("UNPR", Mode B under a
+  /// fresh `CMD_HELLO` nonce); a mock pairing is reset on the mock instead.
+  /// The seed, device id and mock flag are then always removed from secure
+  /// storage, even if the lock could not be reached.
+  Future<UnpairResult> unpair() async {
+    LockCredentials? paired;
+    try {
+      paired = await credentialStore.load();
+    } on Object {
+      paired = null; // Unreadable: nothing to send, just wipe it.
+    }
+
+    var notified = false;
+    final simulated = paired?.simulated ?? false;
+    if (paired != null && !simulated) {
+      notified = await _sendUnpair(paired);
+    } else if (transport case final MockLockTransport mock) {
+      mock.resetPairing();
+    }
+
+    try {
+      await credentialStore.forget();
+    } on Object {
+      throw const ProvisioningException(
+        ProvisioningFailure.storageFailed,
+        'Không xoá được khóa chủ khỏi bộ nhớ an toàn. Vẫn đang ghép đôi.',
+      );
+    }
+    return UnpairResult(simulated: simulated, lockNotified: notified);
+  }
+
+  Future<bool> _sendUnpair(LockCredentials paired) async {
+    try {
+      final codec = BleFrameCodec(
+        BleKeys.derive(paired.masterSeed, paired.deviceId),
+      );
+      final nonce = (await transport.hello()).nonce;
+      final magic = Uint8List(4)
+        ..buffer.asByteData().setUint32(0, unpairMagic, Endian.little);
+      final reply = await transport.unpair(
+        codec.encryptBleFrame(
+          opcode: BleOpcode.cmdUnpair,
+          flags: 0,
+          nonce: Uint8List.fromList(nonce),
+          plaintext: magic,
+        ),
+      );
+      final ok = codec.decryptBleFrame(
+        rawFrame: reply,
+        nonce: Uint8List.fromList(nonce),
+      );
+      return ok.opcode == BleOpcode.respOk &&
+          ok.flags & BleFrameFlag.isResponse != 0 &&
+          ok.plaintext.length == 8 &&
+          ok.plaintext[0] == BleOpcode.cmdUnpair;
+    } on Object {
+      return false; // Unreachable, RESP_ERR, or a reply that fails its MAC.
+    }
   }
 }

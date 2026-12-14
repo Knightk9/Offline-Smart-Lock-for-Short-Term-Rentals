@@ -170,6 +170,11 @@ abstract interface class LockTransport {
   /// returns the lock's raw reply frame: Mode B `RESP_OK (0x80)` or
   /// `RESP_ERR (0xFF)`. The caller builds and verifies the frames.
   Future<Uint8List> provisionConfirm(String lockId, Uint8List frame);
+
+  /// Writes a complete Mode B `CMD_UNPAIR (0x30)` [frame], MAC'd under the
+  /// nonce of the preceding [hello], and returns the raw reply frame
+  /// (`RESP_OK` or `RESP_ERR`). The lock then wipes its seed, keys and bond.
+  Future<Uint8List> unpair(Uint8List frame);
 }
 
 /// RESP_NONCE, including the hash preceding the oldest available log.

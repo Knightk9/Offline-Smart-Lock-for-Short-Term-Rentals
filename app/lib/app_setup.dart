@@ -21,7 +21,9 @@ final class AppSetup {
     required this.credentialStore,
   });
 
-  /// True until a lock has been paired: demo seed + mock lock.
+  /// True until a lock has been paired: demo seed + mock lock. A pairing
+  /// with the mock lock is not simulation (it uses its own seed), but its
+  /// transport is the mock.
   final bool simulation;
   final int deviceId;
   final OfflinePinEngine pinEngine;
@@ -72,9 +74,16 @@ Future<AppSetup> loadAppSetup({
     simulation: paired == null,
     deviceId: deviceId,
     pinEngine: OfflinePinEngine(kPin: kPin),
-    transport: paired == null
-        ? MockLockTransport(latency: mockLatency)
-        : const BleUnavailableTransport(),
+    transport: switch (paired) {
+      null => MockLockTransport(latency: mockLatency),
+      // Paired with the mock lock: rebuild it as paired, not as a real lock.
+      LockCredentials(simulated: true) =>
+        MockLockTransport(latency: mockLatency)..restorePairing(
+          masterSeed: paired.masterSeed,
+          deviceId: paired.deviceId,
+        ),
+      _ => const BleUnavailableTransport(),
+    },
     guestBook: guestBook,
     credentialStore: store,
   );

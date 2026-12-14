@@ -10,6 +10,7 @@ import 'screens/pin_screen.dart';
 import 'security/credential_store.dart';
 import 'security/secret_store.dart';
 import 'transport/lock_transport.dart';
+import 'transport/mock_lock_transport.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +27,8 @@ Future<void> main() async {
       guestBook: setup.guestBook,
       credentialStore: setup.credentialStore,
       simulation: setup.simulation,
+      simulationTransport: () =>
+          MockLockTransport(latency: const Duration(milliseconds: 500)),
     ),
   );
 }
@@ -40,6 +43,7 @@ class OwnerApp extends StatelessWidget {
     this.credentialStore,
     this.simulation = true,
     this.clock = DateTime.now,
+    this.simulationTransport = MockLockTransport.new,
   });
 
   /// Demo seed + mock lock (no paired lock yet).
@@ -50,6 +54,10 @@ class OwnerApp extends StatelessWidget {
   final GuestBook guestBook;
   final CredentialStore? credentialStore;
   final DateTime Function() clock;
+
+  /// Builds the mock lock used after unpairing when the current transport
+  /// is a real one.
+  final MockLockTransport Function() simulationTransport;
 
   static const _seedColor = Color(0xFF00796B);
 
@@ -138,6 +146,7 @@ class OwnerApp extends StatelessWidget {
         guestBook: guestBook,
         credentialStore: credentialStore,
         simulation: simulation,
+        simulationTransport: simulationTransport,
       ),
     );
   }
@@ -152,8 +161,10 @@ class _Home extends StatefulWidget {
     required this.guestBook,
     required this.credentialStore,
     required this.simulation,
+    required this.simulationTransport,
   });
   final bool simulation;
+  final MockLockTransport Function() simulationTransport;
   final LockTransport transport;
   final OfflinePinEngine pinEngine;
   final int deviceId;
@@ -168,6 +179,7 @@ class _Home extends StatefulWidget {
 class _HomeState extends State<_Home> {
   int _tab = 0;
   late bool _simulation = widget.simulation;
+  late LockTransport _transport = widget.transport;
   late int _deviceId = widget.deviceId;
   late OfflinePinEngine _pinEngine = widget.pinEngine;
   late GuestBook _guestBook = widget.guestBook;
@@ -178,6 +190,7 @@ class _HomeState extends State<_Home> {
   void didUpdateWidget(_Home old) {
     super.didUpdateWidget(old);
     if (old.simulation != widget.simulation) _simulation = widget.simulation;
+    if (old.transport != widget.transport) _transport = widget.transport;
     if (old.deviceId != widget.deviceId) _deviceId = widget.deviceId;
     if (old.pinEngine != widget.pinEngine) _pinEngine = widget.pinEngine;
     if (old.guestBook != widget.guestBook) _guestBook = widget.guestBook;
@@ -199,6 +212,28 @@ class _HomeState extends State<_Home> {
       _deviceId = result.deviceId;
       _pinEngine = OfflinePinEngine(kPin: kPin);
       _guestBook = nextBook;
+    });
+  }
+
+  /// Back to simulation right away: demo seed, demo guest book view, and a
+  /// mock lock (the current one if it is already a mock).
+  Future<void> _onUnpaired(UnpairResult result) async {
+    final kPin = deriveKPin(
+      MockLockTransport.demoMasterSeed,
+      MockLockTransport.demoDeviceId,
+    );
+    final nextBook = GuestBook(kPin: kPin, storage: _guestBook.storage);
+    await nextBook.load();
+    if (!mounted) return;
+    final current = _transport;
+    setState(() {
+      _simulation = true;
+      _deviceId = MockLockTransport.demoDeviceId;
+      _pinEngine = OfflinePinEngine(kPin: kPin);
+      _guestBook = nextBook;
+      _transport = current is MockLockTransport
+          ? current
+          : widget.simulationTransport();
     });
   }
 
@@ -246,15 +281,16 @@ class _HomeState extends State<_Home> {
                   clock: widget.clock,
                 ),
                 LogScreen(
-                  transport: widget.transport,
+                  transport: _transport,
                   guestBook: _guestBook,
                   clock: widget.clock,
                 ),
                 PairingScreen(
-                  transport: widget.transport,
+                  transport: _transport,
                   credentialStore: _credentialStore,
                   pairedDeviceId: _simulation ? null : _deviceId,
                   onPaired: _onPaired,
+                  onUnpaired: _onUnpaired,
                 ),
               ],
             ),
