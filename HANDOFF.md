@@ -17,6 +17,7 @@
 
 ## Còn dở
 - **Mâu thuẫn metadata `RESP_LOGS`:** app đang theo firmware và vector_05 (`total_logs u16 | start_idx u16 | count u8 | reserved u8`). SPEC §3.3 vẫn ghi `returned_count | oldest_log_id`. Bản parser theo SPEC cũ ở `app/backup/` (không commit). Chờ nhóm chốt.
+- **Mâu thuẫn `RESP_ERR`:** firmware (`send_resp_err` trong `sl_ble_proto.c`) gửi 2 byte `ref_opcode | err_code`, còn SPEC §3.3, app và khóa giả dùng 1 byte `err_code`. Hiện khóa thật báo lỗi thì app vẫn coi là thất bại và xoá seed (an toàn), nhưng không hiện được mã lỗi. Cần nhóm chốt rồi sửa `PairingService._confirm` và khóa giả.
 - **BLE thật chưa có** (`BleUnavailableTransport` báo lỗi mọi lệnh). Cần: quét, `createBond()` / bond iOS, ghi/nhận khung qua `RX_CMD`/`TX_RESP`, MTU 247, xoá bond OS khi huỷ ghép đôi, `CMD_BLACKLIST_PIN`.
 - Nhật ký với khóa thật cần `CMD_GET_LOGS` Mode B. Khóa giả hiện trả payload đã giải mã.
 
