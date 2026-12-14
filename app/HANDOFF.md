@@ -1,28 +1,29 @@
 # Bàn giao TV2 — Flutter Owner App (`tv2-flutter-app`)
 
 ## Đã xong
-- Tạo Time-PIN, đồng bộ Nhật ký và kiểm hash chain; khớp từng byte với `tests/vectors/crypto_vectors_v1.json` của TV4, kể cả khung Mode B (`app/lib/crypto/ble_frame.dart`).
-- Ghép đôi và huỷ ghép đôi với khóa giả theo SPEC §3: bond do hệ điều hành hỏi passkey, `CMD_PROVISION_INIT` rỗng, `CMD_PROVISION_CONFIRM`, `CMD_UNPAIR`. Lỗi ở bước xác nhận thì xoá seed. Ghép với khóa giả có cờ `lock.source.v1`, mở lại app vẫn khôi phục được.
-- `master_seed` và `device_id` lưu bằng `flutter_secure_storage`, không bao giờ in ra log hay UI. Chưa ghép đôi thì dùng seed demo (Mô phỏng).
-- Sổ khách `issued_pins.json` mã hoá AES-256-GCM, khoá nằm trong secure storage; Nhật ký hiện tên khách theo `pin_short_id`.
-- Nhật ký có tên sự kiện thân thiện và cảnh báo (tạm khóa, lệnh lạ, sai giờ, cửa mở bất thường). Mã sự kiện và `batt_mv` chỉ hiện ở chế độ demo.
-- `RESP_LOGS` theo bố cục firmware. `flutter analyze` sạch, 109 test qua.
+- Time-PIN, Nhật ký và hash chain khớp từng byte với `tests/vectors/crypto_vectors_v1.json` của TV4, kể cả khung Mode B (`app/lib/crypto/ble_frame.dart`).
+- Ghép đôi và huỷ ghép đôi với khóa giả theo SPEC §3 (bond OS, `CMD_PROVISION_INIT`, `CMD_PROVISION_CONFIRM`, `CMD_UNPAIR`). Seed lưu bằng `flutter_secure_storage`, không in ra log hay UI. Sổ khách mã hoá AES-256-GCM.
+- Nhật ký có tên sự kiện thân thiện và cảnh báo; mã sự kiện và `batt_mv` chỉ hiện ở chế độ demo.
+- **`RESP_ERR` 2 byte** theo firmware: `01 FF 02 02 ref_opcode err_code` (`BleRespErr`).
+- **`CMD_GET_LOGS` Mode B** (vector_05) qua `LockClient` (`app/lib/lock/lock_client.dart`): mỗi lệnh mở một `CMD_HELLO` mới vì firmware xoá nonce sau mỗi lệnh. App giữ khóa BLE (seed demo hoặc seed đã ghép).
+- **Banner "Đồng hồ của khóa bị sai giờ"** khi `rtc_trusted=false`; khóa giả có nút "Thử tháo pin đồng hồ" (ghi bản ghi `0x08`).
+- **Nút "Đồng bộ giờ"** gửi `CMD_SYNC_TIME` Mode B (vector_03), đọc `RESP_OK` để hiện trạng thái khóa, pin và giờ trên khóa (thẻ "Tình trạng khóa" dưới danh sách nhật ký).
+- `flutter analyze` sạch, 127 test qua.
 
 ## Còn dở
-- `RESP_ERR` 2 byte (`ref_opcode | err_code`) như firmware; SPEC, app và khóa giả đang dùng 1 byte.
-- `CMD_GET_LOGS` Mode B (khóa giả hiện trả payload đã giải mã).
-- Banner đồng hồ sai giờ (`rtc_trusted=false`) và nút giả lập tháo pin RTC trên khóa giả.
-- `CMD_SYNC_TIME` và đọc `RESP_OK` (pin, giờ khóa).
-- Thu hồi PIN (`CMD_BLACKLIST_PIN`), mở khóa từ điện thoại (`CMD_UNLOCK`), đổi PIN chủ (`CMD_CHANGE_MASTER_PIN`).
-- BLE thật (`flutter_blue_plus`): quét, bond, `RX_CMD`/`TX_RESP`, MTU 247, xoá bond OS khi huỷ ghép đôi.
+- Thu hồi PIN (`CMD_BLACKLIST_PIN`, vector_04), đánh dấu đã thu hồi trong sổ khách.
+- Mở khóa từ điện thoại (`CMD_UNLOCK`, vector_02) và đổi PIN chủ (`CMD_CHANGE_MASTER_PIN`, vector_04), có xác nhận trước khi gửi.
+- BLE thật (`flutter_blue_plus`): quét, bond, `RX_CMD`/`TX_RESP`, MTU 247, cắt khung, xoá bond OS khi huỷ ghép đôi.
 
 ## Quyết định và lý do
-- App theo firmware ở 2 chỗ lệch SPEC: metadata `RESP_LOGS` (đã làm; SPEC ghi `returned_count | oldest_log_id`, bản cũ ở `app/backup/`) và `RESP_ERR` 2 byte (chưa làm). Lý do: firmware và vector_05 đã có, sửa SPEC rẻ hơn sửa firmware. Chờ nhóm chốt.
-- Transport chỉ chuyển khung thô; mã hoá và kiểm MAC nằm ở `PairingService`, nên thêm BLE thật chỉ cần thay transport.
-- Huỷ ghép đôi giữ khoá sổ khách để danh sách khách còn sau khi ghép lại.
+- App theo firmware ở 3 chỗ lệch SPEC §3.3, chờ nhóm chốt để sửa SPEC:
+  1. Metadata `RESP_LOGS`: firmware `total_logs | start_idx | count | reserved`, SPEC ghi `returned_count | oldest_log_id`.
+  2. `RESP_ERR`: firmware 2 byte `ref_opcode | err_code`, SPEC ghi 1 byte.
+  3. `CMD_SYNC_TIME`: firmware và vector_03 dùng 6 byte (`unix_utc` u32LE + `tz_offset_min` i16LE), SPEC chỉ ghi 4 byte.
+- Lý do: firmware và vector đã có; sửa SPEC rẻ hơn sửa firmware.
+- Transport chỉ chuyển khung thô (`command(frame)`); mã hoá và kiểm MAC nằm ở `LockClient`/`PairingService`, nên thêm BLE thật chỉ cần thay transport.
 
 ## Bước tiếp theo
-1. Hỏi nhóm chốt `RESP_LOGS` và `RESP_ERR`, rồi sửa SPEC hoặc app.
-2. Làm `RESP_ERR` 2 byte và `GET_LOGS` Mode B; sau đó banner sai giờ và `SYNC_TIME`.
-3. Thu hồi PIN, mở khóa, đổi PIN chủ, đều thử bằng khóa giả và vector.
-4. Viết transport BLE thật, rồi thử cùng TV4 với ESP32. Luôn chạy `flutter analyze` và `flutter test` trong `app/`.
+1. Báo nhóm 3 chỗ lệch SPEC ở trên.
+2. Thu hồi PIN, rồi mở khóa và đổi PIN chủ, đều dùng `LockClient.sendForOk` và thử bằng khóa giả + vector.
+3. Viết transport BLE thật, rồi thử cùng TV4 với ESP32. Luôn chạy `flutter analyze` và `flutter test` trong `app/`.
