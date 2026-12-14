@@ -1,8 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
-
+import '../crypto/primitives.dart';
 import 'lock_transport.dart';
 
 /// In-memory payloads only. No device connection or BLE authentication.
@@ -147,8 +146,8 @@ final class MockLockTransport implements LockTransport {
     } else if (event == 0x02 || event == 0x07) {
       record.setAll(8, [0x21, 0x43, 0x65, 0x87]);
     }
-    final hash = sha256.convert([...previous, ...record.take(12)]);
-    record.setRange(12, 20, hash.bytes);
+    final hash = sha256([...previous, ...record.take(12)]);
+    record.setRange(12, 20, hash);
     return record;
   }
 }

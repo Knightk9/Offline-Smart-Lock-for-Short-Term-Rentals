@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
-
+import '../crypto/primitives.dart';
 import '../transport/lock_transport.dart';
 
 /// Hash before `log_id = 0` (SPEC §4).
@@ -28,8 +27,8 @@ final class LogChainVerifier {
 
   /// `SHA-256(previous[8] || record[0..11])[0..7]`.
   static Uint8List expectedHash(Uint8List previous, Uint8List record) {
-    final digest = sha256.convert([...previous, ...record.take(12)]);
-    return Uint8List.fromList(digest.bytes.sublist(0, 8));
+    final digest = sha256([...previous, ...record.take(12)]);
+    return Uint8List.sublistView(digest, 0, 8);
   }
 
   /// Returns whether [record] links to the previous one.

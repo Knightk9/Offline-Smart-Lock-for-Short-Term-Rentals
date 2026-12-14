@@ -1,7 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+
+import 'primitives.dart';
+
+export 'primitives.dart' show hkdfSha256;
 
 /// SPEC §2.2 `type` field (2 bits). `0b11` is reserved.
 enum PinType {
@@ -15,24 +18,6 @@ enum PinType {
 
 /// A decoded, authenticated Time-PIN (SPEC §2.2 decryption).
 typedef OfflinePinInfo = ({PinType type, int durationHours});
-
-/// HKDF-SHA256 (RFC 5869).
-Uint8List hkdfSha256({
-  required List<int> ikm,
-  required List<int> salt,
-  required List<int> info,
-  required int length,
-}) {
-  RangeError.checkValueInInterval(length, 1, 255 * 32, 'length');
-  final prk = Hmac(sha256, salt).convert(ikm).bytes;
-  final out = BytesBuilder(copy: false);
-  var block = <int>[];
-  for (var i = 1; out.length < length; i++) {
-    block = Hmac(sha256, prk).convert([...block, ...info, i]).bytes;
-    out.add(block);
-  }
-  return Uint8List.sublistView(out.takeBytes(), 0, length);
-}
 
 /// `K_PIN = HKDF-SHA256(Master_Seed, uint32_BE(device_id), "PIN_FEISTEL_V1")`
 /// (SPEC §2.1).
@@ -54,8 +39,8 @@ Uint8List pinHash8(Uint8List kPin, String pin) {
   if (!RegExp(r'^[0-9]{9}$').hasMatch(pin)) {
     throw ArgumentError.value(pin, 'pin', 'must be 9 digits');
   }
-  final digest = sha256.convert([...kPin, ..._be32(int.parse(pin), 'pin')]);
-  return Uint8List.fromList(digest.bytes.sublist(0, 8));
+  final digest = sha256([...kPin, ..._be32(int.parse(pin), 'pin')]);
+  return Uint8List.sublistView(digest, 0, 8);
 }
 
 /// `T = floor(unix_utc_seconds / 3600)`.
@@ -152,28 +137,28 @@ final class OfflinePinEngine {
   }
 
   // K_T = HMAC(K_PIN, "PIN_TWEAK" || uint32_BE(device_id) || uint32_BE(T))
-  Hmac _tweakKey(int deviceId, int hour) {
-    final kT = Hmac(sha256, _kPin).convert([
+  HmacSha256 _tweakKey(int deviceId, int hour) {
+    final kT = HmacSha256(_kPin).convert([
       ...'PIN_TWEAK'.codeUnits,
       ..._be32(deviceId, 'deviceId'),
       ..._be32(hour, 'startHourUtc'),
     ]);
-    return Hmac(sha256, kT.bytes);
+    return HmacSha256(kT);
   }
 
   // AuthTag = HMAC(K_T, "AUTH" || uint16_BE(d) || uint8(type))[0..2] & 0x1FFFF
-  static int _authTag(Hmac key, int d, int type) {
+  static int _authTag(HmacSha256 key, int d, int type) {
     final h = key.convert([0x41, 0x55, 0x54, 0x48, d >> 8, d & 0xFF, type]);
-    return ((h.bytes[0] << 16) | (h.bytes[1] << 8) | h.bytes[2]) & 0x1FFFF;
+    return ((h[0] << 16) | (h[1] << 8) | h[2]) & 0x1FFFF;
   }
 
   // F_i(v) = HMAC(K_T, "F" || uint8(i) || uint16_BE(v))[0..1] & 0x7FFF
-  static int _round(Hmac key, int i, int v) {
-    final h = key.convert([0x46, i, v >> 8, v & 0xFF]).bytes;
+  static int _round(HmacSha256 key, int i, int v) {
+    final h = key.convert([0x46, i, v >> 8, v & 0xFF]);
     return ((h[0] << 8) | h[1]) & _half;
   }
 
-  static int _encrypt6(Hmac key, int x) {
+  static int _encrypt6(HmacSha256 key, int x) {
     var l = (x >> 15) & _half;
     var r = x & _half;
     for (var i = 0; i < rounds; i++) {
@@ -186,7 +171,7 @@ final class OfflinePinEngine {
     return (l << 15) | r;
   }
 
-  static int _decrypt6(Hmac key, int x) {
+  static int _decrypt6(HmacSha256 key, int x) {
     var l = (x >> 15) & _half;
     var r = x & _half;
     for (var i = rounds - 1; i >= 0; i--) {

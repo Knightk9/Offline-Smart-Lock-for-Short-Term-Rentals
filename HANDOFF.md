@@ -16,7 +16,7 @@
 ## Quyết định và lý do
 - Tách transport để demo và kiểm thử không cần ESP32. Seed và device ID của khóa giả chỉ dùng cho demo (trùng vector_01).
 - Đã merge `origin/main` vào nhánh này trên máy để có file vector thật; chưa push.
-- Dùng gói `crypto` thay PointyCastle cho HKDF/HMAC/SHA-256; kết quả đã khớp vectors.
+- Dùng PointyCastle cho SHA-256, HMAC và HKDF (gom trong `app/lib/crypto/primitives.dart`); sẽ dùng tiếp cho AES-128-CBC khi làm BLE.
 
 ## Bước tiếp theo
 1. Chốt bố cục metadata `RESP_LOGS` với TV4 và sửa SPEC hoặc app cho khớp, rồi thêm kiểm tra metadata vector_05.

@@ -9,8 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  crypto: ^3.0.7
   material_ui: ^1.1.0
+  pointycastle: ^4.0.0
 
 dev_dependencies:
   flutter_test:
