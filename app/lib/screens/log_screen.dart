@@ -17,8 +17,17 @@ class LogScreen extends StatefulWidget {
     required this.keys,
     required this.guestBook,
     this.clock = DateTime.now,
+    this.needsPairing = false,
+    this.onOpenPairing,
   });
   final LockTransport transport;
+
+  /// No lock paired and no mock lock (default build): nothing to read, so
+  /// ask the owner to pair first instead of trying the lock.
+  final bool needsPairing;
+
+  /// Opens the Ghép đôi tab.
+  final VoidCallback? onOpenPairing;
 
   /// BLE keys of the current lock (demo seed in simulation).
   final BleKeys keys;
@@ -57,7 +66,9 @@ class _LogScreenState extends State<LogScreen> {
       old.guestBook.removeListener(_onGuestsChanged);
       widget.guestBook.addListener(_onGuestsChanged);
     }
-    if (old.transport != widget.transport || old.keys != widget.keys) {
+    if (old.transport != widget.transport ||
+        old.keys != widget.keys ||
+        old.needsPairing != widget.needsPairing) {
       // Another lock (e.g. back to the mock after unpairing): start over.
       _result = null;
       _syncedAt = null;
@@ -94,7 +105,7 @@ class _LogScreenState extends State<LogScreen> {
   /// User-triggered sync: ignored while one is already running.
   void _sync({bool announce = true}) {
     // One BLE session at a time: the lock keeps a single HELLO nonce.
-    if (_syncing || _syncingTime) return;
+    if (_syncing || _syncingTime || widget.needsPairing) return;
     setState(() => _syncing = true);
     _run(announce: announce);
   }
@@ -114,6 +125,10 @@ class _LogScreenState extends State<LogScreen> {
   /// Syncs the whole log, then opens the page of the first broken record.
   /// Keeps the previous result on screen until the new one arrives.
   Future<void> _run({required bool announce}) async {
+    if (widget.needsPairing) {
+      _syncing = false; // build() shows the pairing card.
+      return;
+    }
     final transport = widget.transport;
     final keys = widget.keys;
     bool stale() => transport != widget.transport || keys != widget.keys;
@@ -214,6 +229,7 @@ class _LogScreenState extends State<LogScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    if (widget.needsPairing) return _NeedsPairing(onOpen: widget.onOpenPairing);
     final result = _result;
     if (result == null) {
       if (!_failed) {
@@ -529,6 +545,57 @@ class _VerifyBanner extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown instead of the log while no lock is paired (default build).
+class _NeedsPairing extends StatelessWidget {
+  const _NeedsPairing({required this.onOpen});
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Card(
+          key: const ValueKey('log-needs-pairing'),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.link_rounded, size: 40, color: colors.primary),
+                const SizedBox(height: 16),
+                Text(
+                  'Cần ghép đôi với khóa trước',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Nhật ký được đọc từ khóa đã ghép đôi với điện thoại này.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                if (onOpen != null) ...[
+                  const SizedBox(height: 16),
+                  FilledButton.tonal(
+                    key: const ValueKey('log-open-pairing'),
+                    onPressed: onOpen,
+                    child: const Text('Ghép đôi'),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

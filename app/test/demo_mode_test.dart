@@ -111,6 +111,40 @@ void main() {
       expect(setup.transport, isA<BleUnavailableTransport>());
     });
 
+    OwnerApp app({required bool simulation}) => OwnerApp(
+      transport: const BleUnavailableTransport(),
+      pinEngine: OfflinePinEngine(kPin: _kPin),
+      deviceId: MockLockTransport.demoDeviceId,
+      guestBook: GuestBook(kPin: _kPin, storage: MemoryGuestStorage()),
+      simulation: simulation,
+    );
+
+    testWidgets('unpaired: Nhật ký asks to pair first, not to stand near '
+        'the lock, and its button opens Ghép đôi', (tester) async {
+      await tester.pumpWidget(app(simulation: true));
+      await tester.tap(find.text('Nhật ký'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cần ghép đôi với khóa trước'), findsOneWidget);
+      expect(find.textContaining('đứng gần khóa'), findsNothing);
+      expect(find.text('Không tải được nhật ký.'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('log-open-pairing')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        2,
+      );
+    });
+
+    testWidgets('paired but unreachable: the usual load error, no pairing '
+        'card', (tester) async {
+      await tester.pumpWidget(app(simulation: false));
+      await tester.tap(find.text('Nhật ký'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cần ghép đôi với khóa trước'), findsNothing);
+      expect(find.text('Không tải được nhật ký.'), findsOneWidget);
+    });
+
     testWidgets('the app bar says "Chưa ghép đôi", not "Chế độ demo"', (
       tester,
     ) async {

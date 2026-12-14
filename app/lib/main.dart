@@ -317,6 +317,8 @@ class _HomeState extends State<_Home> {
                   keys: _keys,
                   guestBook: _guestBook,
                   clock: widget.clock,
+                  needsPairing: _simulation && !DemoMode.enabled,
+                  onOpenPairing: () => setState(() => _tab = 2),
                 ),
                 PairingScreen(
                   transport: _transport,
