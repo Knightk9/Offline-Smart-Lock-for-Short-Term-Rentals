@@ -1,23 +1,29 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'crypto/offline_pin.dart';
+import 'guests/guest_book.dart';
 import 'screens/log_screen.dart';
 import 'screens/pin_screen.dart';
 import 'transport/lock_transport.dart';
 import 'transport/mock_lock_transport.dart';
 
-void main() => runApp(
-  OwnerApp(
-    transport: MockLockTransport(latency: const Duration(milliseconds: 500)),
-    pinEngine: OfflinePinEngine(
-      kPin: deriveKPin(
-        MockLockTransport.demoMasterSeed,
-        MockLockTransport.demoDeviceId,
-      ),
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final kPin = deriveKPin(
+    MockLockTransport.demoMasterSeed,
+    MockLockTransport.demoDeviceId,
+  );
+  final guestBook = GuestBook(kPin: kPin, storage: FileGuestStorage());
+  await guestBook.load();
+  runApp(
+    OwnerApp(
+      transport: MockLockTransport(latency: const Duration(milliseconds: 500)),
+      pinEngine: OfflinePinEngine(kPin: kPin),
+      deviceId: MockLockTransport.demoDeviceId,
+      guestBook: guestBook,
     ),
-    deviceId: MockLockTransport.demoDeviceId,
-  ),
-);
+  );
+}
 
 class OwnerApp extends StatelessWidget {
   const OwnerApp({
@@ -25,12 +31,14 @@ class OwnerApp extends StatelessWidget {
     required this.transport,
     required this.pinEngine,
     required this.deviceId,
+    required this.guestBook,
     this.clock = DateTime.now,
   });
 
   final LockTransport transport;
   final OfflinePinEngine pinEngine;
   final int deviceId;
+  final GuestBook guestBook;
   final DateTime Function() clock;
 
   static const _seedColor = Color(0xFF00796B);
@@ -115,7 +123,13 @@ class OwnerApp extends StatelessWidget {
       home: _Home(
         transport: transport,
         clock: clock,
-        pin: PinScreen(engine: pinEngine, deviceId: deviceId, clock: clock),
+        guestBook: guestBook,
+        pin: PinScreen(
+          engine: pinEngine,
+          deviceId: deviceId,
+          guestBook: guestBook,
+          clock: clock,
+        ),
       ),
     );
   }
@@ -125,10 +139,12 @@ class _Home extends StatefulWidget {
   const _Home({
     required this.transport,
     required this.clock,
+    required this.guestBook,
     required this.pin,
   });
   final LockTransport transport;
   final DateTime Function() clock;
+  final GuestBook guestBook;
   final PinScreen pin;
 
   @override
@@ -176,7 +192,11 @@ class _HomeState extends State<_Home> {
               index: _tab,
               children: [
                 widget.pin,
-                LogScreen(transport: widget.transport, clock: widget.clock),
+                LogScreen(
+                  transport: widget.transport,
+                  guestBook: widget.guestBook,
+                  clock: widget.clock,
+                ),
               ],
             ),
           ),

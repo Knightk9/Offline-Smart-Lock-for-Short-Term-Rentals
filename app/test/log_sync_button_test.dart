@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
+import 'package:smart_lock_owner/guests/guest_book.dart';
 import 'package:smart_lock_owner/logs/log_sync.dart';
 import 'package:smart_lock_owner/main.dart';
 import 'package:smart_lock_owner/transport/lock_transport.dart';
@@ -40,6 +41,13 @@ Future<void> _openLogs(WidgetTester tester, LockTransport transport) async {
         ),
       ),
       deviceId: MockLockTransport.demoDeviceId,
+      guestBook: GuestBook(
+        kPin: deriveKPin(
+          MockLockTransport.demoMasterSeed,
+          MockLockTransport.demoDeviceId,
+        ),
+        storage: MemoryGuestStorage(),
+      ),
       clock: () => DateTime(2026, 12, 9, 14, 5),
     ),
   );

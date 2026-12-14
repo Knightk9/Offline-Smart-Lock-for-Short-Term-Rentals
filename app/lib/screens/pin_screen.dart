@@ -2,17 +2,20 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../crypto/offline_pin.dart';
+import '../guests/guest_book.dart';
 
 class PinScreen extends StatefulWidget {
   const PinScreen({
     super.key,
     required this.engine,
     required this.deviceId,
+    required this.guestBook,
     this.clock = DateTime.now,
   });
 
   final OfflinePinEngine engine;
   final int deviceId;
+  final GuestBook guestBook;
   final DateTime Function() clock;
 
   @override
@@ -33,6 +36,15 @@ class _PinScreenState extends State<PinScreen> {
   /// Start of the validity window, always on a whole UTC hour.
   late int _startHour = hourFromUtc(widget.clock().toUtc());
   String? _pin;
+  String? _issuedTo;
+  String? _nameError;
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
 
   DateTime get _startUtc =>
       DateTime.fromMillisecondsSinceEpoch(_startHour * 3600000, isUtc: true);
@@ -40,16 +52,45 @@ class _PinScreenState extends State<PinScreen> {
   void _update(VoidCallback change) => setState(() {
     change();
     _pin = null;
+    _issuedTo = null;
   });
 
-  void _generate() => setState(() {
-    _pin = widget.engine.generateOfflinePin(
+  /// Generates the PIN and records who it was given to, so the log can name
+  /// the guest from `pin_short_id` later.
+  Future<void> _generate() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _nameError = 'Nhập tên khách trước khi tạo PIN');
+      return;
+    }
+    final durationHours = _type == PinType.duration ? _hours : 0;
+    final pin = widget.engine.generateOfflinePin(
       deviceId: widget.deviceId,
       startHourUtc: _startHour,
-      durationHours: _type == PinType.duration ? _hours : 0,
+      durationHours: durationHours,
       type: _type,
     );
-  });
+    setState(() {
+      _nameError = null;
+      _pin = pin;
+      _issuedTo = name;
+    });
+    try {
+      await widget.guestBook.add(
+        guestName: name,
+        pin: pin,
+        type: _type,
+        startHourUtc: _startHour,
+        durationHours: durationHours,
+        issuedAt: widget.clock(),
+      );
+    } on Object {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Không lưu được tên khách cho PIN này')),
+      );
+    }
+  }
 
   Future<void> _pickStart() async {
     final current = _startUtc.toLocal();
@@ -129,7 +170,9 @@ class _PinScreenState extends State<PinScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      pin == null ? 'Chưa tạo PIN' : 'PIN ${_types[_type]}',
+                      pin == null
+                          ? 'Chưa tạo PIN'
+                          : 'PIN ${_types[_type]} · $_issuedTo',
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w600,
                         color: heroFg,
@@ -191,6 +234,22 @@ class _PinScreenState extends State<PinScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                TextField(
+                  key: const ValueKey('guest-name'),
+                  controller: _name,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    labelText: 'Tên khách',
+                    errorText: _nameError,
+                    prefixIcon: Icon(
+                      Icons.person_outline_rounded,
+                      color: colors.primary,
+                    ),
+                  ),
+                  onChanged: (_) => _update(() => _nameError = null),
+                ),
+                const SizedBox(height: 16),
                 Text(
                   'Loại PIN',
                   style: theme.textTheme.titleSmall?.copyWith(

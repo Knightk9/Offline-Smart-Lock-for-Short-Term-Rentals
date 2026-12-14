@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../crypto/offline_pin.dart';
 import '../crypto/primitives.dart';
 import 'lock_transport.dart';
 
@@ -31,9 +32,9 @@ final class MockLockTransport implements LockTransport {
 
   final Duration latency;
   final _records = <Uint8List>[];
-  late final int _oldestLogId;
+  late int _oldestLogId;
   Uint8List _anchor = Uint8List(8);
-  late final Uint8List _pristineAnchor;
+  late Uint8List _pristineAnchor;
   late final List<Uint8List> _pristine;
   final _random = Random(42); // Reproducible demo nonces only.
 
@@ -107,6 +108,37 @@ final class MockLockTransport implements LockTransport {
     final code = _records[index][7];
     if (code != 0) tamperRecord(index, 7, xor: code); // result -> OK
     return index;
+  }
+
+  /// Demo: a guest types [pin] on the keypad and the door opens. The lock
+  /// appends a PIN_UNLOCK record whose `pin_short_id` is
+  /// `PinHash_8B(pin)[0..3]` under the demo K_PIN, chained to the last
+  /// record it wrote. Wraps like the real ring buffer at 200 records.
+  void simulatePinUnlock(String pin, {DateTime? at}) {
+    final kPin = deriveKPin(demoMasterSeed, demoDeviceId);
+    final previous = _pristine.isEmpty
+        ? _pristineAnchor
+        : Uint8List.sublistView(_pristine.last, 12);
+    final lastTs = _pristine.isEmpty
+        ? 1796800000
+        : ByteData.sublistView(_pristine.last).getUint32(2, Endian.little);
+    final ts = at == null ? lastTs + 600 : at.millisecondsSinceEpoch ~/ 1000;
+    final record = Uint8List(LogRecord.size);
+    ByteData.sublistView(record)
+      ..setUint16(0, (_oldestLogId + _pristine.length) & 0xffff, Endian.little)
+      ..setUint32(2, ts, Endian.little)
+      ..setUint8(6, 0x02)
+      ..setUint8(7, 0);
+    record.setAll(8, pinHash8(kPin, pin).sublist(0, 4));
+    record.setRange(12, 20, sha256([...previous, ...record.take(12)]));
+    if (_pristine.length == LogPage.capacity) {
+      _pristineAnchor = Uint8List.sublistView(_pristine.removeAt(0), 12);
+      _anchor = _pristineAnchor;
+      _records.removeAt(0);
+      _oldestLogId++;
+    }
+    _pristine.add(record);
+    _records.add(Uint8List.fromList(record));
   }
 
   /// Whether any record or the anchor differs from what the lock wrote.

@@ -1,27 +1,34 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
+import 'package:smart_lock_owner/guests/guest_book.dart';
 import 'package:smart_lock_owner/main.dart';
 import 'package:smart_lock_owner/transport/mock_lock_transport.dart';
 
 /// 2026-12-09 07:25 UTC, i.e. T = 499111 (same hour as offline_pin_test).
 DateTime _clock() => DateTime.utc(2026, 12, 9, 7, 25);
 
-OwnerApp _app(MockLockTransport transport) => OwnerApp(
+final _kPin = deriveKPin(
+  MockLockTransport.demoMasterSeed,
+  MockLockTransport.demoDeviceId,
+);
+
+OwnerApp _app(MockLockTransport transport, {GuestBook? guests}) => OwnerApp(
   transport: transport,
-  pinEngine: OfflinePinEngine(
-    kPin: deriveKPin(
-      MockLockTransport.demoMasterSeed,
-      MockLockTransport.demoDeviceId,
-    ),
-  ),
+  pinEngine: OfflinePinEngine(kPin: _kPin),
   deviceId: MockLockTransport.demoDeviceId,
+  guestBook: guests ?? GuestBook(kPin: _kPin, storage: MemoryGuestStorage()),
   clock: _clock,
 );
 
-Future<void> _generate(WidgetTester tester) async {
+Future<void> _generate(WidgetTester tester, {String guest = 'Khách A'}) async {
+  await tester.enterText(find.byKey(const ValueKey('guest-name')), guest);
   final button = find.byIcon(Icons.password_rounded);
-  await tester.scrollUntilVisible(button, 100);
+  await tester.scrollUntilVisible(
+    button,
+    100,
+    scrollable: find.byType(Scrollable).first,
+  );
   await tester.tap(button);
   await tester.pumpAndSettle();
   // Scroll back so the PIN card is on screen.
@@ -183,5 +190,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('009 485 750'), findsOneWidget);
     expect(find.textContaining('Không hết hạn'), findsOneWidget);
+  });
+
+  testWidgets('guest name is required, saved, and shown in the log', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final storage = MemoryGuestStorage();
+    final book = GuestBook(kPin: _kPin, storage: storage);
+    await tester.pumpWidget(_app(MockLockTransport(), guests: book));
+    await tester.pumpAndSettle();
+
+    // No name: no PIN, nothing saved.
+    await tester.tap(find.byIcon(Icons.password_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Nhập tên khách trước khi tạo PIN'), findsOneWidget);
+    expect(find.text('Chưa tạo PIN'), findsOneWidget);
+    expect(book.pins, isEmpty);
+
+    await _generate(tester, guest: 'Anh Minh');
+    await tester.pumpAndSettle();
+    expect(find.text('956 481 967'), findsOneWidget);
+    expect(find.text('PIN Có thời hạn · Anh Minh'), findsOneWidget);
+    expect(book.pins.single.pin, '956481967');
+    expect(storage.data, contains('Anh Minh'));
+
+    String subtitle(int i) => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byKey(ValueKey('log-$i')),
+            matching: find.byType(Text),
+          ),
+        )
+        .last
+        .data!;
+
+    await tester.tap(find.byIcon(Icons.history_rounded));
+    await tester.pumpAndSettle();
+    // Mock fixtures: PIN events with PINs this phone never issued.
+    expect(subtitle(0), startsWith('Không rõ · ')); // PIN_UNLOCK
+    expect(subtitle(2), startsWith('Không rõ · ')); // PIN_FAIL
+    expect(subtitle(1), isNot(contains('Không rõ'))); // BLE: no guest
+
+    await tester.tap(find.text('Giả lập khách mở khóa'));
+    await tester.pumpAndSettle();
+    expect(find.text('7–9 / 9'), findsOneWidget);
+    expect(subtitle(8), startsWith('Anh Minh · '));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('log-8')),
+        matching: find.text('Mở khóa bằng PIN'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Đã xác minh'), findsOneWidget);
   });
 }

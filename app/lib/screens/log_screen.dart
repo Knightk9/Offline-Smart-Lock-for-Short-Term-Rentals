@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../guests/guest_book.dart';
 import '../logs/log_sync.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
@@ -8,9 +9,11 @@ class LogScreen extends StatefulWidget {
   const LogScreen({
     super.key,
     required this.transport,
+    required this.guestBook,
     this.clock = DateTime.now,
   });
   final LockTransport transport;
+  final GuestBook guestBook;
   final DateTime Function() clock;
 
   @override
@@ -29,19 +32,44 @@ class _LogScreenState extends State<LogScreen> {
   @override
   void initState() {
     super.initState();
+    widget.guestBook.addListener(_onGuestsChanged);
     _run(announce: false);
   }
 
-  /// User-triggered sync: ignored while one is already running.
-  void _sync({bool announce = true}) {
+  @override
+  void didUpdateWidget(LogScreen old) {
+    super.didUpdateWidget(old);
+    if (old.guestBook != widget.guestBook) {
+      old.guestBook.removeListener(_onGuestsChanged);
+      widget.guestBook.addListener(_onGuestsChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.guestBook.removeListener(_onGuestsChanged);
+    super.dispose();
+  }
+
+  void _onGuestsChanged() => setState(() {});
+
+  /// Who a record belongs to: only PIN events carry a PIN hash.
+  String? _guestLabel(LogRecord record) {
+    if (!GuestBook.guestPinEvents.contains(record.eventType)) return null;
+    return widget.guestBook.guestFor(record)?.guestName ?? 'Không rõ';
+  }
+
+  /// User-triggered sync: ignored while one is already running. [toEnd]
+  /// opens the last page (newest records) instead of the first.
+  void _sync({bool announce = true, bool toEnd = false}) {
     if (_syncing) return;
     setState(() => _syncing = true);
-    _run(announce: announce);
+    _run(announce: announce, toEnd: toEnd);
   }
 
   /// Syncs the whole log, then opens the page of the first broken record.
   /// Keeps the previous result on screen until the new one arrives.
-  Future<void> _run({required bool announce}) async {
+  Future<void> _run({required bool announce, bool toEnd = false}) async {
     try {
       final result = await syncLogs(widget.transport);
       if (!mounted) return;
@@ -51,9 +79,11 @@ class _LogScreenState extends State<LogScreen> {
         _syncedAt = at;
         _failed = false;
         _syncing = false;
-        _start = result.isValid
-            ? 0
-            : result.brokenIndexes.first ~/ _pageSize * _pageSize;
+        _start = !result.isValid
+            ? result.brokenIndexes.first ~/ _pageSize * _pageSize
+            : (toEnd && result.records.isNotEmpty
+                  ? (result.records.length - 1) ~/ _pageSize * _pageSize
+                  : 0);
       });
       if (announce) _toast(_syncedText(result, at));
     } catch (_) {
@@ -149,6 +179,7 @@ class _LogScreenState extends State<LogScreen> {
     final end = (start + _pageSize).clamp(0, records.length);
     final broken = result.brokenIndexes.toSet();
     final mock = _mock;
+    final newest = widget.guestBook.pins.firstOrNull;
     return Column(
       children: [
         Expanded(
@@ -213,6 +244,12 @@ class _LogScreenState extends State<LogScreen> {
                           mock.restore();
                           _sync(announce: false);
                         },
+                  onGuestUnlock: newest == null || _syncing
+                      ? null
+                      : () {
+                          mock.simulatePinUnlock(newest.pin);
+                          _sync(announce: false, toEnd: true);
+                        },
                 ),
               ],
               const SizedBox(height: 16),
@@ -254,6 +291,7 @@ class _LogScreenState extends State<LogScreen> {
                         _LogTile(
                           records[i],
                           broken: broken.contains(i),
+                          guest: _guestLabel(records[i]),
                           key: ValueKey('log-$i'),
                         ),
                       ],
@@ -373,34 +411,53 @@ class _DemoControls extends StatelessWidget {
     required this.tampered,
     required this.onTamper,
     required this.onRestore,
+    required this.onGuestUnlock,
   });
   final bool tampered;
   final VoidCallback? onTamper;
   final VoidCallback? onRestore;
+  final VoidCallback? onGuestUnlock;
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: tampered
-          ? OutlinedButton.icon(
-              onPressed: onRestore,
-              icon: const Icon(Icons.restore_rounded),
-              label: const Text('Khôi phục log gốc'),
-            )
-          : OutlinedButton.icon(
-              onPressed: onTamper,
-              icon: const Icon(Icons.bug_report_outlined),
-              label: const Text('Giả lập log bị sửa'),
-            ),
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton.icon(
+          onPressed: onGuestUnlock,
+          icon: const Icon(Icons.person_pin_rounded),
+          label: const Text('Giả lập khách mở khóa'),
+        ),
+        if (tampered)
+          OutlinedButton.icon(
+            onPressed: onRestore,
+            icon: const Icon(Icons.restore_rounded),
+            label: const Text('Khôi phục log gốc'),
+          )
+        else
+          OutlinedButton.icon(
+            onPressed: onTamper,
+            icon: const Icon(Icons.bug_report_outlined),
+            label: const Text('Giả lập log bị sửa'),
+          ),
+      ],
     );
   }
 }
 
 class _LogTile extends StatelessWidget {
-  const _LogTile(this.record, {required this.broken, super.key});
+  const _LogTile(
+    this.record, {
+    required this.broken,
+    required this.guest,
+    super.key,
+  });
   final LogRecord record;
   final bool broken;
+
+  /// Guest name for PIN events ("Không rõ" if unmatched), null otherwise.
+  final String? guest;
 
   static const _events = {
     0x01: 'Mở khóa qua BLE',
@@ -452,7 +509,7 @@ class _LogTile extends StatelessWidget {
         ),
       ),
       subtitle: Text(
-        broken ? '$when · Sai chuỗi hash' : when,
+        [?guest, when, if (broken) 'Sai chuỗi hash'].join(' · '),
         style: theme.textTheme.bodySmall?.copyWith(
           color: broken ? colors.onErrorContainer : colors.onSurfaceVariant,
         ),
