@@ -20,11 +20,15 @@ final class MockLockTransport implements LockTransport {
         _records.add(record);
       }
     }
+    _pristineAnchor = _anchor;
+    _pristine = [for (final r in _records) Uint8List.fromList(r)];
   }
 
   final _records = <Uint8List>[];
   late final int _oldestLogId;
   Uint8List _anchor = Uint8List(8);
+  late final Uint8List _pristineAnchor;
+  late final List<Uint8List> _pristine;
   final _random = Random(42); // Reproducible demo nonces only.
 
   @override
@@ -78,6 +82,49 @@ final class MockLockTransport implements LockTransport {
     RangeError.checkValueInInterval(byteOffset, 0, 7);
     if (xor & 0xff == 0) throw ArgumentError.value(xor, 'xor');
     _anchor = Uint8List.fromList(_anchor)..[byteOffset] ^= xor;
+  }
+
+  /// Demo attack: rewrite the first failed PIN attempt as a successful PIN
+  /// unlock, so the row looks normal and only the hash chain gives it away.
+  /// Without a failed attempt, shift the middle record's timestamp instead.
+  /// Returns the tampered index, or null when the log is empty.
+  int? simulateTamper() {
+    if (_records.isEmpty) return null;
+    final index = _records.indexWhere((r) => r[6] == 0x04);
+    if (index < 0) {
+      final middle = _records.length ~/ 2;
+      tamperRecord(middle, 2, xor: 0x3c);
+      return middle;
+    }
+    tamperRecord(index, 6, xor: 0x04 ^ 0x02); // PIN_FAIL -> PIN_UNLOCK
+    final code = _records[index][7];
+    if (code != 0) tamperRecord(index, 7, xor: code); // result -> OK
+    return index;
+  }
+
+  /// Whether any record or the anchor differs from what the lock wrote.
+  bool get isTampered {
+    if (!_bytesEqual(_anchor, _pristineAnchor)) return true;
+    for (var i = 0; i < _records.length; i++) {
+      if (!_bytesEqual(_records[i], _pristine[i])) return true;
+    }
+    return false;
+  }
+
+  /// Undoes every tamper call.
+  void restore() {
+    _anchor = _pristineAnchor;
+    for (var i = 0; i < _records.length; i++) {
+      _records[i] = Uint8List.fromList(_pristine[i]);
+    }
+  }
+
+  static bool _bytesEqual(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   // Linked fixtures, verified by LogChainVerifier.

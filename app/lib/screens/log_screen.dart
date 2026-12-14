@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../logs/log_sync.dart';
 import '../transport/lock_transport.dart';
+import '../transport/mock_lock_transport.dart';
 
 class LogScreen extends StatefulWidget {
   const LogScreen({super.key, required this.transport});
@@ -11,47 +13,66 @@ class LogScreen extends StatefulWidget {
 }
 
 class _LogScreenState extends State<LogScreen> {
-  int _start = 0;
-  late Future<LogPage> _page = _fetch(0);
+  static const _pageSize = LogPage.maxRecords;
 
-  Future<LogPage> _fetch(int start) async {
-    await widget.transport.hello();
-    return widget.transport.getLogs(start, LogPage.maxRecords);
+  int _start = 0;
+  late Future<LogSyncResult> _sync = _load();
+
+  /// Syncs the whole log, then opens the page of the first broken record.
+  Future<LogSyncResult> _load() async {
+    final result = await syncLogs(widget.transport);
+    if (mounted) {
+      setState(() {
+        _start = result.isValid
+            ? 0
+            : result.brokenIndexes.first ~/ _pageSize * _pageSize;
+      });
+    }
+    return result;
   }
 
-  void _open(int start) => setState(() {
-    _start = start;
-    _page = _fetch(start);
-  });
+  void _resync() {
+    final sync = _load();
+    setState(() {
+      _sync = sync;
+    });
+  }
+
+  MockLockTransport? get _mock {
+    final transport = widget.transport;
+    return transport is MockLockTransport ? transport : null;
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<LogPage>(
-      future: _page,
+    return FutureBuilder<LogSyncResult>(
+      future: _sync,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
-        final page = snapshot.data;
-        if (page == null) {
+        final result = snapshot.data;
+        if (result == null) {
           return Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('Không tải được nhật ký.'),
-                TextButton(
-                  onPressed: () => _open(0),
-                  child: const Text('Thử lại'),
-                ),
+                const Text('Không đồng bộ được nhật ký.'),
+                TextButton(onPressed: _resync, child: const Text('Thử lại')),
               ],
             ),
           );
         }
+        final records = result.records;
+        final start = _start.clamp(0, records.length);
+        final end = (start + _pageSize).clamp(0, records.length);
+        final broken = result.brokenIndexes.toSet();
+        final mock = _mock;
         return Column(
           children: [
             Expanded(
               child: ListView(
-                key: ValueKey(_start),
+                key: ValueKey(start),
                 padding: const EdgeInsets.all(20),
                 children: [
                   Row(
@@ -63,31 +84,54 @@ class _LogScreenState extends State<LogScreen> {
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Tải lại',
-                        onPressed: () => _open(0),
-                        icon: const Icon(Icons.refresh_rounded),
+                        tooltip: 'Đồng bộ',
+                        onPressed: _resync,
+                        icon: const Icon(Icons.sync_rounded),
                       ),
                     ],
                   ),
-                  const Text('Dữ liệu mẫu · Chưa xác minh'),
+                  const SizedBox(height: 8),
+                  _VerifyBanner(result),
+                  if (mock != null) ...[
+                    const SizedBox(height: 8),
+                    _DemoControls(
+                      tampered: mock.isTampered,
+                      onTamper: records.isEmpty
+                          ? null
+                          : () {
+                              mock.simulateTamper();
+                              _resync();
+                            },
+                      onRestore: () {
+                        mock.restore();
+                        _resync();
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 16),
-                  if (page.records.isEmpty)
+                  if (records.isEmpty)
                     const Text('Chưa có sự kiện.')
                   else
                     Card(
                       margin: EdgeInsets.zero,
                       elevation: 0,
                       color: Colors.white,
+                      clipBehavior: Clip.antiAlias,
                       child: Column(
                         children: [
-                          for (final record in page.records) _LogTile(record),
+                          for (var i = start; i < end; i++)
+                            _LogTile(
+                              records[i],
+                              broken: broken.contains(i),
+                              key: ValueKey('log-$i'),
+                            ),
                         ],
                       ),
                     ),
                 ],
               ),
             ),
-            if (page.records.isNotEmpty)
+            if (records.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: Row(
@@ -95,18 +139,16 @@ class _LogScreenState extends State<LogScreen> {
                   children: [
                     IconButton(
                       tooltip: 'Trang trước',
-                      onPressed: _start == 0
+                      onPressed: start == 0
                           ? null
-                          : () => _open(_start - LogPage.maxRecords),
+                          : () => setState(() => _start = start - _pageSize),
                       icon: const Icon(Icons.chevron_left),
                     ),
-                    Text(
-                      '${_start + 1}–${_start + page.returnedCount} / ${page.totalLogs}',
-                    ),
+                    Text('${start + 1}–$end / ${records.length}'),
                     IconButton(
                       tooltip: 'Trang sau',
-                      onPressed: page.hasMore
-                          ? () => _open(_start + page.returnedCount)
+                      onPressed: end < records.length
+                          ? () => setState(() => _start = end)
                           : null,
                       icon: const Icon(Icons.chevron_right),
                     ),
@@ -120,9 +162,96 @@ class _LogScreenState extends State<LogScreen> {
   }
 }
 
+class _VerifyBanner extends StatelessWidget {
+  const _VerifyBanner(this.result);
+  final LogSyncResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final ok = result.isValid;
+    final count = result.brokenIndexes.length;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: ok ? colors.primaryContainer : colors.errorContainer,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              ok ? Icons.verified_user_outlined : Icons.gpp_bad_outlined,
+              color: ok ? colors.primary : colors.error,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    ok ? 'Đã xác minh' : 'Nhật ký đã bị sửa',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: ok
+                          ? colors.onPrimaryContainer
+                          : colors.onErrorContainer,
+                    ),
+                  ),
+                  Text(
+                    ok
+                        ? '${result.records.length} bản ghi · chuỗi hash nguyên vẹn'
+                        : '$count bản ghi sai chuỗi hash',
+                    style: TextStyle(
+                      color: ok
+                          ? colors.onPrimaryContainer
+                          : colors.onErrorContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DemoControls extends StatelessWidget {
+  const _DemoControls({
+    required this.tampered,
+    required this.onTamper,
+    required this.onRestore,
+  });
+  final bool tampered;
+  final VoidCallback? onTamper;
+  final VoidCallback onRestore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: tampered
+          ? OutlinedButton.icon(
+              onPressed: onRestore,
+              icon: const Icon(Icons.restore_rounded),
+              label: const Text('Khôi phục log gốc'),
+            )
+          : OutlinedButton.icon(
+              onPressed: onTamper,
+              icon: const Icon(Icons.bug_report_outlined),
+              label: const Text('Giả lập log bị sửa'),
+            ),
+    );
+  }
+}
+
 class _LogTile extends StatelessWidget {
-  const _LogTile(this.record);
+  const _LogTile(this.record, {required this.broken, super.key});
   final LogRecord record;
+  final bool broken;
 
   static const _events = {
     0x01: 'Mở khóa qua BLE',
@@ -144,16 +273,24 @@ class _LogTile extends StatelessWidget {
     );
     final ok = record.resultCode == 0;
     final colors = Theme.of(context).colorScheme;
+    final when =
+        '${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')} UTC';
     return ListTile(
+      tileColor: broken ? colors.errorContainer : null,
       leading: Icon(
         ok ? Icons.check_circle_outline : Icons.error_outline,
         semanticLabel: ok ? 'Thành công' : 'Lỗi',
         color: ok ? colors.primary : colors.error,
       ),
       title: Text(_events[record.eventType] ?? 'Sự kiện khác'),
-      subtitle: Text(
-        '${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')} UTC',
-      ),
+      subtitle: Text(broken ? '$when · Sai chuỗi hash' : when),
+      trailing: broken
+          ? Icon(
+              Icons.warning_amber_rounded,
+              color: colors.error,
+              semanticLabel: 'Bản ghi bị sửa',
+            )
+          : null,
     );
   }
 }
