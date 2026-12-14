@@ -120,6 +120,13 @@ class OwnerApp extends StatelessWidget {
         shape: shape,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
       ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          shape: shape,
+          side: BorderSide(color: colors.outlineVariant),
+        ),
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: shape,

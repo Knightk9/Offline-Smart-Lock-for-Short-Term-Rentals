@@ -217,6 +217,75 @@ void main() {
     expect(find.textContaining('Không hết hạn'), findsOneWidget);
   });
 
+  testWidgets(
+    'PIN type SegmentedButton fills width with 3 equal segments on one row at 360dp',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(_app(MockLockTransport()));
+      await tester.pumpAndSettle();
+
+      final segmentedFinder = find.byType(SegmentedButton<PinType>);
+      expect(segmentedFinder, findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+
+      final fieldRect = tester.getRect(
+        find.byKey(const ValueKey('guest-name')),
+      );
+      final segmentedRect = tester.getRect(segmentedFinder);
+      expect(segmentedRect.left, closeTo(fieldRect.left, 0.01));
+      expect(segmentedRect.right, closeTo(fieldRect.right, 0.01));
+      expect(segmentedRect.width, closeTo(fieldRect.width, 0.01));
+
+      final segmentButtons = find.descendant(
+        of: segmentedFinder,
+        matching: find.byType(TextButton),
+      );
+      expect(segmentButtons, findsNWidgets(3));
+
+      final rects = [
+        for (var i = 0; i < 3; i++) tester.getRect(segmentButtons.at(i)),
+      ];
+      final expectedWidth = segmentedRect.width / 3;
+      for (final rect in rects) {
+        expect(rect.width, closeTo(expectedWidth, 0.01));
+        expect(rect.top, closeTo(rects.first.top, 0.01));
+        expect(rect.bottom, closeTo(rects.first.bottom, 0.01));
+      }
+      expect(rects[0].right, closeTo(rects[1].left, 0.01));
+      expect(rects[1].right, closeTo(rects[2].left, 0.01));
+
+      // Labels stay inside their segments on a single row and selection works.
+      final labels = ['Có thời hạn', 'Một lần', 'Vĩnh viễn'];
+      for (var i = 0; i < labels.length; i++) {
+        final labelRect = tester.getRect(find.text(labels[i]));
+        expect(labelRect.left, greaterThanOrEqualTo(rects[i].left));
+        expect(labelRect.right, lessThanOrEqualTo(rects[i].right));
+        expect(labelRect.top, greaterThanOrEqualTo(rects[i].top));
+        expect(labelRect.bottom, lessThanOrEqualTo(rects[i].bottom));
+      }
+
+      expect(
+        tester.widget<SegmentedButton<PinType>>(segmentedFinder).selected,
+        {PinType.duration},
+      );
+      await tester.tap(find.text('Một lần'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SegmentedButton<PinType>>(segmentedFinder).selected,
+        {PinType.oneTime},
+      );
+      await tester.tap(find.text('Vĩnh viễn'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SegmentedButton<PinType>>(segmentedFinder).selected,
+        {PinType.permanent},
+      );
+    },
+  );
+
   testWidgets('guest name is required, saved, and shown in the log', (
     tester,
   ) async {

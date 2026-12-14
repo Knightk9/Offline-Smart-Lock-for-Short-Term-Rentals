@@ -268,18 +268,26 @@ class _PinScreenState extends State<PinScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
+                SegmentedButton<PinType>(
+                  showSelectedIcon: false,
+                  expandedInsets: EdgeInsets.zero,
+                  segments: [
                     for (final entry in _types.entries)
-                      ChoiceChip(
-                        label: Text(entry.value),
-                        selected: entry.key == _type,
-                        showCheckmark: false,
-                        onSelected: (_) => _update(() => _type = entry.key),
+                      ButtonSegment<PinType>(
+                        value: entry.key,
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            entry.value,
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
                       ),
                   ],
+                  selected: {_type},
+                  onSelectionChanged: (selected) =>
+                      _update(() => _type = selected.first),
                 ),
                 const SizedBox(height: 16),
                 ListTile(
