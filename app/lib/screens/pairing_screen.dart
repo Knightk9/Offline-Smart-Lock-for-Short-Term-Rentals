@@ -1,0 +1,604 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../pairing/pairing_service.dart';
+import '../security/credential_store.dart';
+import '../transport/lock_transport.dart';
+import '../transport/mock_lock_transport.dart';
+
+/// Owner pairing flow: scan nearby locks, enter the 6-digit passkey shown on
+/// the lock's OLED, receive `RESP_PROVISION_SEED`, save the seed in secure
+/// storage, and report success or failure.
+class PairingScreen extends StatefulWidget {
+  const PairingScreen({
+    super.key,
+    required this.transport,
+    required this.credentialStore,
+    this.pairedDeviceId,
+    this.onPaired,
+  });
+
+  final LockTransport transport;
+  final CredentialStore credentialStore;
+
+  /// Currently paired lock's `device_id`, or null while in simulation mode.
+  final int? pairedDeviceId;
+
+  /// Invoked after `master_seed` and `device_id` have been saved in secure
+  /// storage.
+  final ValueChanged<PairingResult>? onPaired;
+
+  @override
+  State<PairingScreen> createState() => _PairingScreenState();
+}
+
+class _PairingScreenState extends State<PairingScreen> {
+  final _passkey = TextEditingController();
+  final _scroll = ScrollController();
+
+  List<DiscoveredLock>? _locks;
+  DiscoveredLock? _selected;
+  PairingResult? _result;
+  String? _errorTitle;
+  String? _error;
+  String? _passkeyError;
+  bool _scanning = false;
+  bool _pairing = false;
+
+  PairingService get _service => PairingService(
+    transport: widget.transport,
+    credentialStore: widget.credentialStore,
+  );
+
+  MockLockTransport? get _mock {
+    final transport = widget.transport;
+    return transport is MockLockTransport ? transport : null;
+  }
+
+  @override
+  void dispose() {
+    _passkey.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBanner() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
+  }
+
+  Future<void> _scan() async {
+    if (_scanning || _pairing) return;
+    setState(() {
+      _scanning = true;
+      _error = null;
+      _errorTitle = null;
+    });
+    try {
+      final found = await _service.scanLocks();
+      if (!mounted) return;
+      DiscoveredLock? nextSelected = _selected;
+      if (nextSelected != null) {
+        final match = found.where(
+          (l) => l.id == nextSelected!.id && l.inSetupMode,
+        );
+        nextSelected = match.isEmpty ? null : match.first;
+      }
+      setState(() {
+        _locks = found;
+        _selected = nextSelected;
+        _scanning = false;
+      });
+    } on ProvisioningException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _scanning = false;
+        _errorTitle = 'Quét khóa thất bại';
+        _error = e.message;
+      });
+      _toast(e.message, error: true);
+    }
+  }
+
+  void _selectLock(DiscoveredLock lock) {
+    if (_scanning || _pairing) return;
+    if (!lock.inSetupMode) {
+      _toast('Khóa không ở chế độ thiết lập (SETUP).', error: true);
+      return;
+    }
+    setState(() {
+      _selected = lock;
+      _passkey.clear();
+      _passkeyError = null;
+      _error = null;
+      _errorTitle = null;
+    });
+  }
+
+  Future<void> _pair() async {
+    final lock = _selected;
+    if (lock == null || _pairing || _scanning) return;
+    final code = _passkey.text.trim();
+    if (!PairingService.isValidPasskeyFormat(code)) {
+      setState(() {
+        _passkeyError = 'Nhập đủ 6 chữ số hiển thị trên màn hình OLED';
+        _errorTitle = 'Ghép đôi thất bại';
+        _error = 'Passkey phải gồm đúng 6 chữ số hiển thị trên màn hình OLED.';
+      });
+      return;
+    }
+    setState(() {
+      _pairing = true;
+      _passkeyError = null;
+      _error = null;
+      _errorTitle = null;
+    });
+    try {
+      final result = await _service.pairLock(lock: lock, passkey: code);
+      if (!mounted) return;
+      final updatedLocks = _locks
+          ?.map(
+            (l) => l.id == lock.id
+                ? DiscoveredLock(
+                    id: l.id,
+                    name: l.name,
+                    state: LockAdvertisingState.provisionedNormal,
+                    rssi: l.rssi,
+                  )
+                : l,
+          )
+          .toList(growable: false);
+      setState(() {
+        _pairing = false;
+        _result = result;
+        _selected = null;
+        _locks = updatedLocks;
+        _passkey.clear();
+      });
+      widget.onPaired?.call(result);
+      _scrollToBanner();
+      _toast('Ghép đôi thành công với ${result.lockName}');
+    } on ProvisioningException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pairing = false;
+        _errorTitle = 'Ghép đôi thất bại';
+        _error = e.message;
+        _passkeyError = e.failure == ProvisioningFailure.invalidPasskey
+            ? e.message
+            : null;
+      });
+      _scrollToBanner();
+      _toast(e.message, error: true);
+    }
+  }
+
+  void _toast(String message, {bool error = false}) {
+    final colors = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: error ? TextStyle(color: colors.onError) : null,
+          ),
+          backgroundColor: error ? colors.error : null,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final selected = _selected;
+    final locks = _locks;
+    final mockPasskey = selected == null
+        ? null
+        : _mock?.mockOledPasskeyFor(selected.id);
+
+    return ListView(
+      controller: _scroll,
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          'Ghép đôi khóa',
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 16),
+        _StatusBanner(
+          result: _result,
+          pairedDeviceId: widget.pairedDeviceId,
+          errorTitle: _errorTitle,
+          errorMessage: _error,
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '1. Quét và chọn khóa',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('scan-locks'),
+                      onPressed: _scanning || _pairing ? null : _scan,
+                      icon: _scanning
+                          ? const SizedBox.square(
+                              key: ValueKey('scan-progress'),
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.bluetooth_searching_rounded),
+                      label: Text(_scanning ? 'Đang quét…' : 'Quét khóa'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (locks == null)
+                  Text(
+                    _scanning
+                        ? 'Đang quét khóa thông minh gần đây…'
+                        : 'Nhấn "Quét khóa" để tìm khóa đang ở chế độ thiết lập (SETUP).',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  )
+                else if (locks.isEmpty)
+                  Text(
+                    'Không tìm thấy khóa nào gần đây. Kiểm tra khóa đã bật chế độ thiết lập rồi quét lại.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  )
+                else
+                  Column(
+                    children: [
+                      for (var i = 0; i < locks.length; i++) ...[
+                        if (i > 0)
+                          Divider(
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                            color: colors.outlineVariant,
+                          ),
+                        _LockTile(
+                          lock: locks[i],
+                          selected: selected?.id == locks[i].id,
+                          onTap: _scanning || _pairing
+                              ? null
+                              : () => _selectLock(locks[i]),
+                        ),
+                      ],
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (selected != null) ...[
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '2. Nhập passkey 6 số trên OLED',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Xem mã 6 chữ số đang hiển thị trên màn hình OLED của '
+                    '${selected.name} rồi nhập bên dưới.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  if (mockPasskey != null) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.monitor_rounded,
+                            color: colors.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'OLED giả lập: ${_groupPasskey(mockPasskey)}',
+                              key: const ValueKey('mock-oled-passkey'),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  TextField(
+                    key: const ValueKey('pairing-passkey'),
+                    controller: _passkey,
+                    enabled: !_pairing,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    textInputAction: TextInputAction.done,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 4,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'Passkey 6 chữ số',
+                      hintText: '000000',
+                      counterText: '',
+                      errorText: _passkeyError,
+                      prefixIcon: Icon(
+                        Icons.pin_outlined,
+                        color: colors.primary,
+                      ),
+                    ),
+                    onChanged: (_) {
+                      if (_passkeyError != null) {
+                        setState(() => _passkeyError = null);
+                      }
+                    },
+                    onSubmitted: (_) => _pair(),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    key: const ValueKey('pair-submit'),
+                    onPressed: _pairing ? null : _pair,
+                    icon: _pairing
+                        ? const SizedBox.square(
+                            key: ValueKey('pair-progress'),
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.link_rounded),
+                    label: Text(
+                      _pairing ? 'Đang ghép đôi…' : 'Ghép đôi và lưu khóa',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        Text(
+          'Khóa chủ 32 byte nhận từ RESP_PROVISION_SEED được lưu trong bộ nhớ '
+          'an toàn và không bao giờ hiển thị.',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _groupPasskey(String code) =>
+      code.length == 6 ? '${code.substring(0, 3)} ${code.substring(3)}' : code;
+}
+
+class _StatusBanner extends StatelessWidget {
+  const _StatusBanner({
+    required this.result,
+    required this.pairedDeviceId,
+    required this.errorTitle,
+    required this.errorMessage,
+  });
+
+  final PairingResult? result;
+  final int? pairedDeviceId;
+  final String? errorTitle;
+  final String? errorMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    final Color bg;
+    final Color fg;
+    final Color accent;
+    final IconData icon;
+    final String title;
+    final String subtitle;
+
+    if (errorMessage != null) {
+      bg = colors.errorContainer;
+      fg = colors.onErrorContainer;
+      accent = colors.error;
+      icon = Icons.error_outline_rounded;
+      title = errorTitle ?? 'Ghép đôi thất bại';
+      subtitle = errorMessage!;
+    } else if (result != null) {
+      bg = colors.primaryContainer;
+      fg = colors.onPrimaryContainer;
+      accent = colors.primary;
+      icon = Icons.verified_rounded;
+      title = 'Ghép đôi thành công';
+      subtitle =
+          '${result!.lockName} (0x${result!.deviceIdHex}) · '
+          'Đã lưu khóa chủ vào bộ nhớ an toàn';
+    } else if (pairedDeviceId != null) {
+      final hex = pairedDeviceId!
+          .toRadixString(16)
+          .toUpperCase()
+          .padLeft(8, '0');
+      bg = colors.primaryContainer;
+      fg = colors.onPrimaryContainer;
+      accent = colors.primary;
+      icon = Icons.verified_user_outlined;
+      title = 'Đã kết nối khóa';
+      subtitle = 'Thiết bị 0x$hex · Khóa chủ đang lưu trong bộ nhớ an toàn';
+    } else {
+      bg = colors.surfaceContainerHigh;
+      fg = colors.onSurfaceVariant;
+      accent = colors.onSurfaceVariant;
+      icon = Icons.bluetooth_searching_rounded;
+      title = 'Chưa kết nối khóa';
+      subtitle = 'Bật chế độ thiết lập trên khóa rồi quét để bắt đầu ghép đôi.';
+    }
+
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const ValueKey('pairing-status-banner'),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: errorMessage != null ||
+                    result != null ||
+                    pairedDeviceId != null
+                ? accent.withValues(alpha: 0.3)
+                : colors.outlineVariant,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(icon, color: accent),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: fg,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LockTile extends StatelessWidget {
+  const _LockTile({
+    required this.lock,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final DiscoveredLock lock;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final setup = lock.inSetupMode;
+    final fg = selected ? colors.onSecondaryContainer : colors.onSurface;
+    final subFg = selected
+        ? colors.onSecondaryContainer
+        : colors.onSurfaceVariant;
+
+    return ListTile(
+      key: ValueKey('lock-${lock.id}'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      tileColor: selected ? colors.secondaryContainer : null,
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: setup ? colors.primaryContainer : colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Icon(
+          setup ? Icons.lock_open_rounded : Icons.lock_rounded,
+          semanticLabel: setup ? 'Chế độ thiết lập' : 'Đã có chủ',
+          color: setup ? colors.primary : colors.onSurfaceVariant,
+        ),
+      ),
+      title: Text(
+        lock.name,
+        style: theme.textTheme.bodyLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      ),
+      subtitle: Text(
+        '${lock.id} · ${lock.rssi} dBm · '
+        '${setup ? 'Chế độ thiết lập' : 'Đã có chủ'}',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: subFg,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      trailing: selected
+          ? Icon(
+              Icons.check_circle_rounded,
+              color: colors.primary,
+              semanticLabel: 'Đang chọn',
+            )
+          : (setup
+                ? Icon(
+                    Icons.radio_button_unchecked_rounded,
+                    color: colors.onSurfaceVariant,
+                  )
+                : null),
+      onTap: onTap,
+    );
+  }
+}

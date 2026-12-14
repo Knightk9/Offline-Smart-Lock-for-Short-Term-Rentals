@@ -1,11 +1,151 @@
 import 'dart:typed_data';
 
+/// Unified BLE protocol opcodes (SPEC §3.3).
+abstract final class BleOpcode {
+  static const cmdProvisionInit = 0x01;
+  static const respProvisionSeed = 0x81;
+  static const cmdProvisionConfirm = 0x02;
+  static const cmdHello = 0x10;
+  static const respNonce = 0x90;
+  static const cmdGetLogs = 0x22;
+  static const respLogs = 0xA2;
+  static const respOk = 0x80;
+  static const respErr = 0xFF;
+}
+
+/// BLE protocol error codes carried by `RESP_ERR (0xFF)` (SPEC §3.3).
+abstract final class BleErrorCode {
+  static const invalidFrame = 0x01;
+  static const nonceInvalid = 0x02;
+  static const hmacFailed = 0x03;
+  static const decryptFailed = 0x04;
+  static const invalidState = 0x05;
+  static const storageFail = 0x06;
+  static const motorJam = 0x07;
+  static const rateLimited = 0x08;
+}
+
+/// Lock advertising state flag in Manufacturer Data `0xFFFF || StateFlag`
+/// (SPEC §3.1).
+enum LockAdvertisingState {
+  unprovisionedSetup(0x00),
+  provisionedNormal(0x01);
+
+  const LockAdvertisingState(this.flag);
+  final int flag;
+}
+
+/// One smart lock discovered during BLE scanning (SPEC §3.1).
+final class DiscoveredLock {
+  const DiscoveredLock({
+    required this.id,
+    required this.name,
+    required this.state,
+    required this.rssi,
+  });
+
+  /// Transport identifier (e.g. BLE MAC address).
+  final String id;
+  final String name;
+  final LockAdvertisingState state;
+  final int rssi;
+
+  bool get inSetupMode => state == LockAdvertisingState.unprovisionedSetup;
+}
+
+/// `RESP_PROVISION_SEED (0x81)` Mode A payload (SPEC §3.3): 52 bytes
+/// `master_seed[32B] || confirm_nonce[16B] || device_id[4B, uint32_LE]`.
+/// [toString] never reveals the seed or nonce.
+final class ProvisionSeed {
+  static const payloadSize = 52;
+  static const seedLength = 32;
+  static const nonceLength = 16;
+
+  ProvisionSeed.fromPayload(Uint8List bytes)
+    : _payload = Uint8List.fromList(bytes) {
+    if (bytes.length != payloadSize) {
+      throw const FormatException('Invalid RESP_PROVISION_SEED');
+    }
+  }
+
+  final Uint8List _payload;
+
+  /// Copy of the 32-byte `master_seed`. Never display or log it.
+  Uint8List get masterSeed =>
+      Uint8List.fromList(Uint8List.sublistView(_payload, 0, seedLength));
+
+  /// Copy of the 16-byte `confirm_nonce` for `CMD_PROVISION_CONFIRM`.
+  Uint8List get confirmNonce => Uint8List.fromList(
+    Uint8List.sublistView(_payload, seedLength, seedLength + nonceLength),
+  );
+
+  int get deviceId =>
+      ByteData.sublistView(_payload).getUint32(48, Endian.little);
+
+  String get deviceIdHex =>
+      deviceId.toRadixString(16).toUpperCase().padLeft(8, '0');
+
+  @override
+  String toString() =>
+      'ProvisionSeed(deviceId: 0x$deviceIdHex, masterSeed: <redacted>)';
+}
+
+/// Failure category during BLE lock discovery or provisioning.
+enum ProvisioningFailure {
+  /// Passkey is malformed or does not match the 6-digit OLED passkey.
+  invalidPasskey,
+
+  /// Lock is not in `SETUP` state (`RESP_ERR 0x05 ERR_INVALID_STATE`).
+  invalidState,
+
+  /// Selected lock was not found or disconnected.
+  lockNotFound,
+
+  /// Lock returned another protocol error or malformed payload.
+  protocolError,
+
+  /// Persisting the seed into secure storage failed.
+  storageFailed,
+
+  /// Transport does not support BLE provisioning yet.
+  unsupported,
+}
+
+/// Failure during lock discovery or provisioning. Never contains secrets.
+final class ProvisioningException implements Exception {
+  const ProvisioningException(
+    this.failure,
+    this.message, {
+    this.protocolErrorCode,
+  });
+
+  final ProvisioningFailure failure;
+  final String message;
+
+  /// Optional `RESP_ERR` code (`0x01`..`0x08`, SPEC §3.3).
+  final int? protocolErrorCode;
+
+  @override
+  String toString() => 'ProvisioningException($failure): $message';
+}
+
 /// Owner operations at the payload boundary (SPEC §3.3).
 abstract interface class LockTransport {
   Future<LockHello> hello();
 
   /// [startIdx] is a zero-based offset from the oldest retained record.
   Future<LogPage> getLogs(int startIdx, int maxCount);
+
+  /// Scans nearby locks advertising the Smart Lock GATT service (SPEC §3.1).
+  Future<List<DiscoveredLock>> scanLocks();
+
+  /// Completes BLE LE SC 6-digit OLED passkey pairing, sends
+  /// `CMD_PROVISION_INIT (0x01)` (empty Mode A payload), and returns the parsed
+  /// 52-byte `RESP_PROVISION_SEED (0x81)` payload (SPEC §3.3).
+  Future<ProvisionSeed> provisionInit({
+    required String lockId,
+    required String passkey,
+  });
 }
 
 /// RESP_NONCE, including the hash preceding the oldest available log.

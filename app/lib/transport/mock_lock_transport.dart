@@ -3,7 +3,42 @@ import 'dart:typed_data';
 
 import '../crypto/offline_pin.dart';
 import '../crypto/primitives.dart';
+import '../security/credential_store.dart';
 import 'lock_transport.dart';
+
+/// In-memory smart lock advertised by [MockLockTransport] during scanning.
+final class MockLockDevice {
+  MockLockDevice({
+    required this.id,
+    required this.name,
+    required this.deviceId,
+    required this.oledPasskey,
+    this.state = LockAdvertisingState.unprovisionedSetup,
+    this.rssi = -52,
+    Uint8List? fixedSeed,
+  }) : _fixedSeed = fixedSeed == null ? null : Uint8List.fromList(fixedSeed) {
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(oledPasskey)) {
+      throw ArgumentError.value(oledPasskey, 'oledPasskey', 'must be 6 digits');
+    }
+    if (deviceId < 0 || deviceId > 0xFFFFFFFF) {
+      throw ArgumentError.value(deviceId, 'deviceId', 'must fit in 32 bits');
+    }
+    if (fixedSeed != null && fixedSeed.length != ProvisionSeed.seedLength) {
+      throw ArgumentError('fixedSeed must be 32 bytes');
+    }
+  }
+
+  final String id;
+  final String name;
+  final int deviceId;
+  final String oledPasskey;
+  LockAdvertisingState state;
+  final int rssi;
+  final Uint8List? _fixedSeed;
+
+  DiscoveredLock toDiscovered() =>
+      DiscoveredLock(id: id, name: name, state: state, rssi: rssi);
+}
 
 /// In-memory payloads only. No device connection or BLE authentication.
 final class MockLockTransport implements LockTransport {
@@ -12,8 +47,39 @@ final class MockLockTransport implements LockTransport {
   static Uint8List get demoMasterSeed =>
       Uint8List.fromList(List.generate(32, (i) => i));
 
-  /// [latency] fakes the BLE round trip once per sync (on `hello`).
-  MockLockTransport({int eventCount = 8, this.latency = Duration.zero}) {
+  /// Default mock OLED passkey for the default unprovisioned mock lock.
+  static const demoOledPasskey = '482915';
+
+  static List<MockLockDevice> _defaultDevices() => [
+    MockLockDevice(
+      id: '24:6F:28:A1:B2:C3',
+      name: 'SmartLock-B2C3',
+      deviceId: 0x28A1B2C3,
+      oledPasskey: demoOledPasskey,
+      state: LockAdvertisingState.unprovisionedSetup,
+      rssi: -48,
+    ),
+    MockLockDevice(
+      id: '24:6F:28:DE:AD:02',
+      name: 'SmartLock-AD02',
+      deviceId: 0x28DEAD02,
+      oledPasskey: '193847',
+      state: LockAdvertisingState.provisionedNormal,
+      rssi: -68,
+    ),
+  ];
+
+  /// [latency] fakes the BLE round trip once per sync (on `hello`), scan, or
+  /// provisioning request.
+  MockLockTransport({
+    int eventCount = 8,
+    this.latency = Duration.zero,
+    List<MockLockDevice>? scanDevices,
+    this.failScan = false,
+    this.forcedProvisionErrorCode,
+    Random? secureRandom,
+  }) : _devices = scanDevices ?? _defaultDevices(),
+       _secureRandom = secureRandom ?? Random.secure() {
     RangeError.checkValueInInterval(eventCount, 0, 0x10000, 'eventCount');
     _oldestLogId = max(0, eventCount - LogPage.capacity);
     var previous = Uint8List(8);
@@ -31,12 +97,121 @@ final class MockLockTransport implements LockTransport {
   }
 
   final Duration latency;
+  final List<MockLockDevice> _devices;
+  final Random _secureRandom;
+  bool failScan;
+  int? forcedProvisionErrorCode;
+  Uint8List _activeMasterSeed = demoMasterSeed;
+  int _activeDeviceId = demoDeviceId;
+
   final _records = <Uint8List>[];
   late int _oldestLogId;
   Uint8List _anchor = Uint8List(8);
   late Uint8List _pristineAnchor;
   late final List<Uint8List> _pristine;
   final _random = Random(42); // Reproducible demo nonces only.
+
+  /// Mock-only helper: passkey currently shown on the simulated lock's OLED.
+  String? mockOledPasskeyFor(String lockId) {
+    for (final device in _devices) {
+      if (device.id == lockId) return device.oledPasskey;
+    }
+    return null;
+  }
+
+  /// Marks [lockId] as provisioned after the app persists [credentials] in
+  /// secure storage, and switches mock PIN-unlock simulation to the new keys.
+  void commitProvisioned(String lockId, LockCredentials credentials) {
+    for (final device in _devices) {
+      if (device.id == lockId) {
+        device.state = LockAdvertisingState.provisionedNormal;
+        break;
+      }
+    }
+    _activeMasterSeed = credentials.masterSeed;
+    _activeDeviceId = credentials.deviceId;
+  }
+
+  @override
+  Future<List<DiscoveredLock>> scanLocks() async {
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    if (failScan) {
+      throw const ProvisioningException(
+        ProvisioningFailure.protocolError,
+        'Không thể quét khóa gần đây. Vui lòng thử lại.',
+      );
+    }
+    return List.unmodifiable(_devices.map((d) => d.toDiscovered()));
+  }
+
+  @override
+  Future<ProvisionSeed> provisionInit({
+    required String lockId,
+    required String passkey,
+  }) async {
+    if (latency > Duration.zero) await Future<void>.delayed(latency);
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(passkey)) {
+      throw const ProvisioningException(
+        ProvisioningFailure.invalidPasskey,
+        'Passkey phải gồm đúng 6 chữ số hiển thị trên màn hình OLED.',
+      );
+    }
+    MockLockDevice? device;
+    for (final candidate in _devices) {
+      if (candidate.id == lockId) {
+        device = candidate;
+        break;
+      }
+    }
+    if (device == null) {
+      throw const ProvisioningException(
+        ProvisioningFailure.lockNotFound,
+        'Không tìm thấy khóa đã chọn. Hãy quét lại.',
+      );
+    }
+    if (device.state != LockAdvertisingState.unprovisionedSetup) {
+      throw const ProvisioningException(
+        ProvisioningFailure.invalidState,
+        'Khóa không ở chế độ thiết lập (SETUP).',
+        protocolErrorCode: BleErrorCode.invalidState,
+      );
+    }
+    if (passkey != device.oledPasskey) {
+      throw const ProvisioningException(
+        ProvisioningFailure.invalidPasskey,
+        'Sai passkey 6 số trên màn hình OLED.',
+      );
+    }
+    final forcedError = forcedProvisionErrorCode;
+    if (forcedError != null) {
+      throw ProvisioningException(
+        forcedError == BleErrorCode.invalidState
+            ? ProvisioningFailure.invalidState
+            : ProvisioningFailure.protocolError,
+        'Khóa từ chối lệnh CMD_PROVISION_INIT (mã lỗi 0x'
+        '${forcedError.toRadixString(16).toUpperCase().padLeft(2, '0')}).',
+        protocolErrorCode: forcedError,
+      );
+    }
+
+    // Build exact 52-byte RESP_PROVISION_SEED (0x81) payload (SPEC §3.3):
+    // master_seed[32B] || confirm_nonce[16B] || device_id[4B, uint32_LE]
+    final payload = Uint8List(ProvisionSeed.payloadSize);
+    final seed =
+        device._fixedSeed ??
+        Uint8List.fromList(
+          List.generate(
+            ProvisionSeed.seedLength,
+            (_) => _secureRandom.nextInt(256),
+          ),
+        );
+    payload.setRange(0, ProvisionSeed.seedLength, seed);
+    for (var i = 0; i < ProvisionSeed.nonceLength; i++) {
+      payload[ProvisionSeed.seedLength + i] = _secureRandom.nextInt(256);
+    }
+    ByteData.sublistView(payload).setUint32(48, device.deviceId, Endian.little);
+    return ProvisionSeed.fromPayload(payload);
+  }
 
   @override
   Future<LockHello> hello() async {
@@ -116,7 +291,7 @@ final class MockLockTransport implements LockTransport {
   /// `PinHash_8B(pin)[0..3]` under the demo K_PIN, chained to the last
   /// record it wrote. Wraps like the real ring buffer at 200 records.
   void simulatePinUnlock(String pin, {DateTime? at}) {
-    final kPin = deriveKPin(demoMasterSeed, demoDeviceId);
+    final kPin = deriveKPin(_activeMasterSeed, _activeDeviceId);
     final previous = _pristine.isEmpty
         ? _pristineAnchor
         : Uint8List.sublistView(_pristine.last, 12);

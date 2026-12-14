@@ -41,6 +41,15 @@ class _PinScreenState extends State<PinScreen> {
   final _name = TextEditingController();
 
   @override
+  void didUpdateWidget(PinScreen old) {
+    super.didUpdateWidget(old);
+    if (old.engine != widget.engine || old.deviceId != widget.deviceId) {
+      _pin = null;
+      _issuedTo = null;
+    }
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     super.dispose();

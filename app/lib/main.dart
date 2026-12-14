@@ -3,8 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'app_setup.dart';
 import 'crypto/offline_pin.dart';
 import 'guests/guest_book.dart';
+import 'pairing/pairing_service.dart';
 import 'screens/log_screen.dart';
+import 'screens/pairing_screen.dart';
 import 'screens/pin_screen.dart';
+import 'security/credential_store.dart';
 import 'security/secret_store.dart';
 import 'transport/lock_transport.dart';
 
@@ -21,6 +24,7 @@ Future<void> main() async {
       pinEngine: setup.pinEngine,
       deviceId: setup.deviceId,
       guestBook: setup.guestBook,
+      credentialStore: setup.credentialStore,
       simulation: setup.simulation,
     ),
   );
@@ -33,6 +37,7 @@ class OwnerApp extends StatelessWidget {
     required this.pinEngine,
     required this.deviceId,
     required this.guestBook,
+    this.credentialStore,
     this.simulation = true,
     this.clock = DateTime.now,
   });
@@ -43,6 +48,7 @@ class OwnerApp extends StatelessWidget {
   final OfflinePinEngine pinEngine;
   final int deviceId;
   final GuestBook guestBook;
+  final CredentialStore? credentialStore;
   final DateTime Function() clock;
 
   static const _seedColor = Color(0xFF00796B);
@@ -126,15 +132,12 @@ class OwnerApp extends StatelessWidget {
       themeMode: ThemeMode.system,
       home: _Home(
         transport: transport,
+        pinEngine: pinEngine,
+        deviceId: deviceId,
         clock: clock,
         guestBook: guestBook,
+        credentialStore: credentialStore,
         simulation: simulation,
-        pin: PinScreen(
-          engine: pinEngine,
-          deviceId: deviceId,
-          guestBook: guestBook,
-          clock: clock,
-        ),
       ),
     );
   }
@@ -143,16 +146,20 @@ class OwnerApp extends StatelessWidget {
 class _Home extends StatefulWidget {
   const _Home({
     required this.transport,
+    required this.pinEngine,
+    required this.deviceId,
     required this.clock,
     required this.guestBook,
+    required this.credentialStore,
     required this.simulation,
-    required this.pin,
   });
   final bool simulation;
   final LockTransport transport;
+  final OfflinePinEngine pinEngine;
+  final int deviceId;
   final DateTime Function() clock;
   final GuestBook guestBook;
-  final PinScreen pin;
+  final CredentialStore? credentialStore;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -160,6 +167,37 @@ class _Home extends StatefulWidget {
 
 class _HomeState extends State<_Home> {
   int _tab = 0;
+  late bool _simulation = widget.simulation;
+  late int _deviceId = widget.deviceId;
+  late OfflinePinEngine _pinEngine = widget.pinEngine;
+  late GuestBook _guestBook = widget.guestBook;
+  late CredentialStore _credentialStore =
+      widget.credentialStore ?? CredentialStore(MemorySecretStore());
+
+  @override
+  void didUpdateWidget(_Home old) {
+    super.didUpdateWidget(old);
+    if (old.simulation != widget.simulation) _simulation = widget.simulation;
+    if (old.deviceId != widget.deviceId) _deviceId = widget.deviceId;
+    if (old.pinEngine != widget.pinEngine) _pinEngine = widget.pinEngine;
+    if (old.guestBook != widget.guestBook) _guestBook = widget.guestBook;
+    if (old.credentialStore != widget.credentialStore) {
+      _credentialStore =
+          widget.credentialStore ?? CredentialStore(MemorySecretStore());
+    }
+  }
+
+  void _onPaired(PairingResult result) {
+    final kPin = result.credentials.kPin;
+    final nextBook = GuestBook(kPin: kPin, storage: _guestBook.storage);
+    nextBook.load();
+    setState(() {
+      _simulation = false;
+      _deviceId = result.deviceId;
+      _pinEngine = OfflinePinEngine(kPin: kPin);
+      _guestBook = nextBook;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -182,7 +220,7 @@ class _HomeState extends State<_Home> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: Text(
-              widget.simulation ? 'Mô phỏng' : 'Đã ghép đôi',
+              _simulation ? 'Mô phỏng' : 'Đã ghép đôi',
               style: theme.textTheme.labelMedium?.copyWith(
                 color: colors.onSecondaryContainer,
                 fontWeight: FontWeight.w600,
@@ -198,11 +236,22 @@ class _HomeState extends State<_Home> {
             child: IndexedStack(
               index: _tab,
               children: [
-                widget.pin,
+                PinScreen(
+                  engine: _pinEngine,
+                  deviceId: _deviceId,
+                  guestBook: _guestBook,
+                  clock: widget.clock,
+                ),
                 LogScreen(
                   transport: widget.transport,
-                  guestBook: widget.guestBook,
+                  guestBook: _guestBook,
                   clock: widget.clock,
+                ),
+                PairingScreen(
+                  transport: widget.transport,
+                  credentialStore: _credentialStore,
+                  pairedDeviceId: _simulation ? null : _deviceId,
+                  onPaired: _onPaired,
                 ),
               ],
             ),
@@ -220,6 +269,10 @@ class _HomeState extends State<_Home> {
           NavigationDestination(
             icon: Icon(Icons.history_rounded),
             label: 'Nhật ký',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.bluetooth_rounded),
+            label: 'Ghép đôi',
           ),
         ],
       ),

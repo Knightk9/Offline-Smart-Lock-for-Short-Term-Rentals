@@ -18,6 +18,7 @@ final class AppSetup {
     required this.pinEngine,
     required this.transport,
     required this.guestBook,
+    required this.credentialStore,
   });
 
   /// True until a lock has been paired: demo seed + mock lock.
@@ -26,6 +27,7 @@ final class AppSetup {
   final OfflinePinEngine pinEngine;
   final LockTransport transport;
   final GuestBook guestBook;
+  final CredentialStore credentialStore;
 }
 
 /// Reads pairing data from [secrets]. Paired: K_PIN from the stored
@@ -74,5 +76,6 @@ Future<AppSetup> loadAppSetup({
         ? MockLockTransport(latency: mockLatency)
         : const BleUnavailableTransport(),
     guestBook: guestBook,
+    credentialStore: store,
   );
 }

@@ -24,6 +24,15 @@ final class _SpyTransport implements LockTransport {
   @override
   Future<LogPage> getLogs(int startIdx, int maxCount) =>
       inner.getLogs(startIdx, maxCount);
+
+  @override
+  Future<List<DiscoveredLock>> scanLocks() => inner.scanLocks();
+
+  @override
+  Future<ProvisionSeed> provisionInit({
+    required String lockId,
+    required String passkey,
+  }) => inner.provisionInit(lockId: lockId, passkey: passkey);
 }
 
 Future<void> _openLogs(WidgetTester tester, LockTransport transport) async {

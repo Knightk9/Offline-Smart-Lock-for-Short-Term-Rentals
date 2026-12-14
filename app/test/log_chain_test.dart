@@ -34,6 +34,15 @@ final class _SpyTransport implements LockTransport {
       flags: page.hasMore ? LogPage.hasMoreFlag : 0,
     );
   }
+
+  @override
+  Future<List<DiscoveredLock>> scanLocks() => inner.scanLocks();
+
+  @override
+  Future<ProvisionSeed> provisionInit({
+    required String lockId,
+    required String passkey,
+  }) => inner.provisionInit(lockId: lockId, passkey: passkey);
 }
 
 void main() {

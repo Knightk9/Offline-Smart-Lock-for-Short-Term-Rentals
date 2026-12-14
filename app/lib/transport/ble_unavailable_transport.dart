@@ -14,4 +14,13 @@ final class BleUnavailableTransport implements LockTransport {
 
   @override
   Future<LogPage> getLogs(int startIdx, int maxCount) async => _fail();
+
+  @override
+  Future<List<DiscoveredLock>> scanLocks() async => _fail();
+
+  @override
+  Future<ProvisionSeed> provisionInit({
+    required String lockId,
+    required String passkey,
+  }) async => _fail();
 }
