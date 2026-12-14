@@ -1,26 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_setup.dart';
 import 'crypto/offline_pin.dart';
 import 'guests/guest_book.dart';
 import 'screens/log_screen.dart';
 import 'screens/pin_screen.dart';
+import 'security/secret_store.dart';
 import 'transport/lock_transport.dart';
-import 'transport/mock_lock_transport.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final kPin = deriveKPin(
-    MockLockTransport.demoMasterSeed,
-    MockLockTransport.demoDeviceId,
+  final setup = await loadAppSetup(
+    secrets: PlatformSecretStore(),
+    guestFile: FileGuestStorage(),
+    mockLatency: const Duration(milliseconds: 500),
   );
-  final guestBook = GuestBook(kPin: kPin, storage: FileGuestStorage());
-  await guestBook.load();
   runApp(
     OwnerApp(
-      transport: MockLockTransport(latency: const Duration(milliseconds: 500)),
-      pinEngine: OfflinePinEngine(kPin: kPin),
-      deviceId: MockLockTransport.demoDeviceId,
-      guestBook: guestBook,
+      transport: setup.transport,
+      pinEngine: setup.pinEngine,
+      deviceId: setup.deviceId,
+      guestBook: setup.guestBook,
+      simulation: setup.simulation,
     ),
   );
 }
@@ -32,9 +33,12 @@ class OwnerApp extends StatelessWidget {
     required this.pinEngine,
     required this.deviceId,
     required this.guestBook,
+    this.simulation = true,
     this.clock = DateTime.now,
   });
 
+  /// Demo seed + mock lock (no paired lock yet).
+  final bool simulation;
   final LockTransport transport;
   final OfflinePinEngine pinEngine;
   final int deviceId;
@@ -124,6 +128,7 @@ class OwnerApp extends StatelessWidget {
         transport: transport,
         clock: clock,
         guestBook: guestBook,
+        simulation: simulation,
         pin: PinScreen(
           engine: pinEngine,
           deviceId: deviceId,
@@ -140,8 +145,10 @@ class _Home extends StatefulWidget {
     required this.transport,
     required this.clock,
     required this.guestBook,
+    required this.simulation,
     required this.pin,
   });
+  final bool simulation;
   final LockTransport transport;
   final DateTime Function() clock;
   final GuestBook guestBook;
@@ -175,7 +182,7 @@ class _HomeState extends State<_Home> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: Text(
-              'Mô phỏng',
+              widget.simulation ? 'Mô phỏng' : 'Đã ghép đôi',
               style: theme.textTheme.labelMedium?.copyWith(
                 color: colors.onSecondaryContainer,
                 fontWeight: FontWeight.w600,

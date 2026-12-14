@@ -143,20 +143,22 @@ final class GuestBook extends ChangeNotifier {
   static String _hex(List<int> bytes) =>
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-  /// Loads what was saved earlier. A corrupt file is treated as empty rather
-  /// than blocking the app.
+  /// Loads what was saved earlier. A corrupt or undecryptable file is
+  /// treated as empty rather than blocking the app.
   Future<void> load() async {
-    final text = await storage.read();
     _pins.clear();
-    if (text != null) {
-      try {
+    try {
+      final text = await storage.read();
+      if (text != null) {
         final list = jsonDecode(text) as List;
         _pins.addAll(
           list.map((e) => IssuedPin.fromJson(e as Map<String, dynamic>)),
         );
-      } on Object catch (e) {
-        debugPrint('Guest book unreadable, starting empty: $e');
       }
+    } on Object catch (e) {
+      // Type only: a FormatException message quotes the file (PINs).
+      debugPrint('Guest book unreadable (${e.runtimeType}), starting empty');
+      _pins.clear();
     }
     notifyListeners();
   }

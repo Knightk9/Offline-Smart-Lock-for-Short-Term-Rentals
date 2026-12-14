@@ -1,0 +1,78 @@
+import 'package:flutter/foundation.dart';
+
+import 'crypto/offline_pin.dart';
+import 'guests/encrypted_guest_storage.dart';
+import 'guests/guest_book.dart';
+import 'security/credential_store.dart';
+import 'security/secret_store.dart';
+import 'transport/ble_unavailable_transport.dart';
+import 'transport/lock_transport.dart';
+import 'transport/mock_lock_transport.dart';
+
+/// What the app runs with: the paired lock's keys, or the demo lock in
+/// simulation mode.
+final class AppSetup {
+  const AppSetup._({
+    required this.simulation,
+    required this.deviceId,
+    required this.pinEngine,
+    required this.transport,
+    required this.guestBook,
+  });
+
+  /// True until a lock has been paired: demo seed + mock lock.
+  final bool simulation;
+  final int deviceId;
+  final OfflinePinEngine pinEngine;
+  final LockTransport transport;
+  final GuestBook guestBook;
+}
+
+/// Reads pairing data from [secrets]. Paired: K_PIN from the stored
+/// master_seed. Not paired: the demo seed (simulation mode only). The guest
+/// book in [guestFile] is encrypted with a key kept in [secrets].
+Future<AppSetup> loadAppSetup({
+  required SecretStore secrets,
+  required GuestStorage guestFile,
+  Duration mockLatency = Duration.zero,
+}) async {
+  final store = CredentialStore(secrets);
+  LockCredentials? paired;
+  try {
+    paired = await store.load();
+  } on Object catch (e) {
+    debugPrint('Pairing data unavailable (${e.runtimeType}); simulation mode');
+  }
+
+  final deviceId = paired?.deviceId ?? MockLockTransport.demoDeviceId;
+  final kPin =
+      paired?.kPin ??
+      deriveKPin(
+        MockLockTransport.demoMasterSeed,
+        MockLockTransport.demoDeviceId,
+      );
+
+  GuestStorage storage;
+  try {
+    storage = EncryptedGuestStorage(guestFile, await store.guestBookKey());
+  } on Object catch (e) {
+    // Never fall back to the plaintext file.
+    debugPrint(
+      'Secure storage unavailable (${e.runtimeType}); '
+      'guest book kept in memory only',
+    );
+    storage = MemoryGuestStorage();
+  }
+  final guestBook = GuestBook(kPin: kPin, storage: storage);
+  await guestBook.load();
+
+  return AppSetup._(
+    simulation: paired == null,
+    deviceId: deviceId,
+    pinEngine: OfflinePinEngine(kPin: kPin),
+    transport: paired == null
+        ? MockLockTransport(latency: mockLatency)
+        : const BleUnavailableTransport(),
+    guestBook: guestBook,
+  );
+}

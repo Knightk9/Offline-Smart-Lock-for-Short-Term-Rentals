@@ -41,3 +41,40 @@ Uint8List hkdfSha256({
     ..deriveKey(null, 0, out, 0);
   return out;
 }
+
+/// AES-GCM with a 128-bit tag appended to the ciphertext. [key] is 16 or
+/// 32 bytes, [nonce] 12 bytes and must never repeat under the same key.
+Uint8List aesGcmEncrypt({
+  required Uint8List key,
+  required Uint8List nonce,
+  required List<int> plaintext,
+  List<int> aad = const [],
+}) => _aesGcm(true, key, nonce, plaintext, aad);
+
+/// Inverse of [aesGcmEncrypt]. Throws [InvalidCipherTextException] if the
+/// key is wrong or any byte (ciphertext, tag, nonce, [aad]) was altered.
+Uint8List aesGcmDecrypt({
+  required Uint8List key,
+  required Uint8List nonce,
+  required List<int> ciphertext,
+  List<int> aad = const [],
+}) => _aesGcm(false, key, nonce, ciphertext, aad);
+
+Uint8List _aesGcm(
+  bool encrypt,
+  Uint8List key,
+  Uint8List nonce,
+  List<int> data,
+  List<int> aad,
+) {
+  if (key.length != 16 && key.length != 32) {
+    throw ArgumentError('AES-GCM key must be 16 or 32 bytes');
+  }
+  if (nonce.length != 12) throw ArgumentError('AES-GCM nonce must be 12 bytes');
+  final cipher = GCMBlockCipher(AESEngine())
+    ..init(
+      encrypt,
+      AEADParameters(KeyParameter(key), 128, nonce, Uint8List.fromList(aad)),
+    );
+  return cipher.process(Uint8List.fromList(data));
+}
