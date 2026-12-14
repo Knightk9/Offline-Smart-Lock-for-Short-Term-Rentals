@@ -255,6 +255,13 @@ final class LogRecord {
   /// For BLE events these four bytes encode battery voltage instead.
   Uint8List get pinShortId =>
       Uint8List.sublistView(raw, 8, 12).asUnmodifiableView();
+
+  /// `batt_mv` (uint16_LE) carried by `0x01 BLE_UNLOCK` records (SPEC §4);
+  /// null for other events.
+  int? get batteryMv => eventType == 0x01
+      ? ByteData.sublistView(raw).getUint16(8, Endian.little)
+      : null;
+
   Uint8List get chainHash =>
       Uint8List.sublistView(raw, 12).asUnmodifiableView();
 }

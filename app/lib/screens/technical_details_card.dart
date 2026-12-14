@@ -3,11 +3,7 @@ import 'package:material_ui/material_ui.dart';
 /// Collapsible technical details section kept closed by default so non-technical
 /// homeowners only see plain Vietnamese copy on the main screen.
 class TechnicalDetailsCard extends StatelessWidget {
-  const TechnicalDetailsCard({
-    super.key,
-    required this.entries,
-    this.tileKey,
-  });
+  const TechnicalDetailsCard({super.key, required this.entries, this.tileKey});
 
   final List<({String label, String value})> entries;
   final Key? tileKey;

@@ -742,49 +742,50 @@ void main() {
       expect(find.text('Chế độ demo'), findsOneWidget);
     });
 
-    testWidgets('lock refusing CONFIRM shows failure and stays in Chế độ demo', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(360, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final secrets = MemorySecretStore();
-      await tester.pumpWidget(
-        _buildApp(
-          transport: _mockWithFixedSeed()
-            ..forcedConfirmErrorCode = BleErrorCode.hmacFailed,
-          secrets: secrets,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await _pairViaUi(tester);
-      await tester.pumpAndSettle();
+    testWidgets(
+      'lock refusing CONFIRM shows failure and stays in Chế độ demo',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final secrets = MemorySecretStore();
+        await tester.pumpWidget(
+          _buildApp(
+            transport: _mockWithFixedSeed()
+              ..forcedConfirmErrorCode = BleErrorCode.hmacFailed,
+            secrets: secrets,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _pairViaUi(tester);
+        await tester.pumpAndSettle();
 
-      expect(find.text('Ghép đôi thất bại'), findsOneWidget);
-      expect(
-        find.textContaining('Khóa chưa xác nhận ghép đôi'),
-        findsAtLeastNWidgets(1),
-      );
-      expect(find.textContaining('CMD_PROVISION_CONFIRM'), findsNothing);
-      expect(find.text('Chế độ demo'), findsOneWidget);
-      expect(await CredentialStore(secrets).load(), isNull);
+        expect(find.text('Ghép đôi thất bại'), findsOneWidget);
+        expect(
+          find.textContaining('Khóa chưa xác nhận ghép đôi'),
+          findsAtLeastNWidgets(1),
+        );
+        expect(find.textContaining('CMD_PROVISION_CONFIRM'), findsNothing);
+        expect(find.text('Chế độ demo'), findsOneWidget);
+        expect(await CredentialStore(secrets).load(), isNull);
 
-      // Technical details carry the raw command error once expanded.
-      await tester.pumpAndSettle(const Duration(seconds: 5));
-      final techTile = find.byKey(const ValueKey('pairing-tech-details'));
-      await tester.scrollUntilVisible(
-        techTile,
-        100,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(techTile);
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('CMD_PROVISION_CONFIRM'),
-        findsAtLeastNWidgets(1),
-      );
-    });
+        // Technical details carry the raw command error once expanded.
+        await tester.pumpAndSettle(const Duration(seconds: 5));
+        final techTile = find.byKey(const ValueKey('pairing-tech-details'));
+        await tester.scrollUntilVisible(
+          techTile,
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(techTile);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('CMD_PROVISION_CONFIRM'),
+          findsAtLeastNWidgets(1),
+        );
+      },
+    );
 
     testWidgets('shows failure banner when scanning fails', (tester) async {
       tester.view.physicalSize = const Size(360, 900);

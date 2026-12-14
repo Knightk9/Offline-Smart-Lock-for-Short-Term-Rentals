@@ -57,17 +57,17 @@ class _PairingScreenState extends State<PairingScreen> {
     bool unpairing = false,
   }) => switch (e.failure) {
     ProvisioningFailure.bondingCancelled => 'Bạn đã huỷ ghép đôi.',
-    ProvisioningFailure.bondingFailed =>
-      'Không ghép đôi được. Hãy kiểm tra lại 6 số trên màn hình khóa rồi thử lại.',
+    ProvisioningFailure.bondingFailed => 'Không ghép đôi được. Hãy kiểm tra lại 6 số trên màn hình khóa rồi thử lại.',
     ProvisioningFailure.notBonded =>
       'Chưa kết nối được với khóa. Hãy thử ghép đôi lại.',
     ProvisioningFailure.invalidState =>
       'Khóa chưa bật chế độ ghép đôi hoặc đã có chủ.',
     ProvisioningFailure.lockNotFound =>
       'Không thấy khóa đã chọn. Hãy đứng gần cửa rồi quét lại.',
-    ProvisioningFailure.storageFailed => unpairing
-        ? 'Không xoá được thông tin khóa trên điện thoại. Khóa vẫn đang ghép đôi.'
-        : 'Không lưu được thông tin khóa trên điện thoại. Hãy thử lại.',
+    ProvisioningFailure.storageFailed =>
+      unpairing
+          ? 'Không xoá được thông tin khóa trên điện thoại. Khóa vẫn đang ghép đôi.'
+          : 'Không lưu được thông tin khóa trên điện thoại. Hãy thử lại.',
     ProvisioningFailure.confirmFailed =>
       'Khóa chưa xác nhận ghép đôi. Đã xoá dữ liệu tạm, hãy thử lại.',
     ProvisioningFailure.unsupported =>
@@ -442,9 +442,7 @@ class _PairingScreenState extends State<PairingScreen> {
                   const SizedBox(height: 16),
                   if (locks == null)
                     Text(
-                      _scanning
-                          ? 'Đang tìm khóa ở gần…'
-                          : 'Bật chế độ ghép đôi trên khóa rồi nhấn "Quét khóa".',
+                      _scanning ? 'Đang tìm khóa ở gần…' : 'Bật chế độ ghép đôi trên khóa rồi nhấn "Quét khóa".',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -650,9 +648,7 @@ class _MockSystemPairingDialogState extends State<_MockSystemPairingDialog> {
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            'Nhập mã 6 số đang hiện trên khóa "${widget.lockName}".',
-          ),
+          Text('Nhập mã 6 số đang hiện trên khóa "${widget.lockName}".'),
           const SizedBox(height: 16),
           TextField(
             key: const ValueKey('os-passkey'),

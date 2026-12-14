@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../guests/guest_book.dart';
+import '../logs/log_events.dart';
 import '../logs/log_sync.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
@@ -68,6 +69,7 @@ class _LogScreenState extends State<LogScreen> {
     records[i],
     broken: broken.contains(i),
     guest: _guestLabel(records[i]),
+    demo: widget.transport is MockLockTransport,
     key: ValueKey('log-$i'),
   );
 
@@ -516,25 +518,17 @@ class _LogTile extends StatelessWidget {
     this.record, {
     required this.broken,
     required this.guest,
+    required this.demo,
     super.key,
   });
+
+  /// Demo mode: also show the event code and battery mV.
+  final bool demo;
   final LogRecord record;
   final bool broken;
 
   /// Guest name for PIN events ("Không rõ" if unmatched), null otherwise.
   final String? guest;
-
-  static const _events = {
-    0x01: 'Mở khóa qua điện thoại',
-    0x02: 'Mở khóa bằng PIN',
-    0x03: 'Mở khóa bằng PIN chủ',
-    0x04: 'Nhập sai PIN',
-    0x05: 'Tạm khóa bàn phím',
-    0x06: 'Chặn yêu cầu mở khóa lạ',
-    0x07: 'Thu hồi PIN',
-    0x08: 'Đồng hồ khóa bất thường',
-    0x09: 'Cửa bị cạy mở',
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -546,6 +540,8 @@ class _LogTile extends StatelessWidget {
     );
     final ok = record.resultCode == 0;
     final when = _formatLocal(time);
+    final event = describeLogEvent(record.eventType);
+    final alert = event.alert || !ok;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       tileColor: broken ? colors.errorContainer : null,
@@ -555,26 +551,32 @@ class _LogTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: broken
               ? colors.error.withValues(alpha: 0.14)
-              : (ok ? colors.primaryContainer : colors.errorContainer),
+              : (alert ? colors.errorContainer : colors.primaryContainer),
           borderRadius: BorderRadius.circular(16),
         ),
         child: Icon(
-          ok ? Icons.check_circle_outline : Icons.error_outline,
-          semanticLabel: ok ? 'Thành công' : 'Lỗi',
-          color: ok
-              ? (broken ? colors.onErrorContainer : colors.primary)
-              : colors.error,
+          event.alert
+              ? Icons.warning_amber_rounded
+              : (ok ? Icons.check_circle_outline : Icons.error_outline),
+          semanticLabel: event.alert ? 'Cảnh báo' : (ok ? 'Thành công' : 'Lỗi'),
+          color: alert
+              ? colors.error
+              : (broken ? colors.onErrorContainer : colors.primary),
         ),
       ),
       title: Text(
-        _events[record.eventType] ?? 'Hoạt động khác',
+        event.title,
         style: theme.textTheme.bodyLarge?.copyWith(
           fontWeight: FontWeight.w600,
           color: broken ? colors.onErrorContainer : colors.onSurface,
         ),
       ),
       subtitle: Text(
-        [?guest, when, if (broken) 'Có dấu hiệu bị chỉnh sửa'].join(' · '),
+        [
+          [?guest, when, if (broken) 'Có dấu hiệu bị chỉnh sửa'].join(' · '),
+          ?event.note,
+          if (demo) demoLogDetails(record),
+        ].join('\n'),
         style: theme.textTheme.bodySmall?.copyWith(
           color: broken ? colors.onErrorContainer : colors.onSurfaceVariant,
         ),

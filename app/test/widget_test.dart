@@ -183,7 +183,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.textContaining('Có dấu hiệu bị chỉnh sửa'), findsAtLeastNWidgets(1));
+    expect(
+      find.textContaining('Có dấu hiệu bị chỉnh sửa'),
+      findsAtLeastNWidgets(1),
+    );
   });
 
   testWidgets('PIN screen: duration picker, permanent PIN with leading zero', (

@@ -12,6 +12,7 @@
   3. Lưu seed vào secure storage → gửi `CMD_PROVISION_CONFIRM` (Mode B, `0x4F4B3031` dưới `confirm_nonce`) → chỉ báo thành công khi `RESP_OK` hợp lệ (ack `0x02`). Lỗi hoặc trả lời sai MAC thì xoá seed vừa lưu.
   4. App chỉ đổi sang khóa mới sau khi sổ khách tải xong (tránh mất PIN vừa tạo).
 - **Huỷ ghép đôi** (tab Ghép đôi, có xác nhận): khóa thật được gửi `CMD_HELLO` rồi `CMD_UNPAIR` ("UNPR", Mode B dưới nonce đó). Ghép với khóa giả thì chỉ reset khóa giả. Luôn xoá seed, device_id và cờ khóa giả rồi về Mô phỏng ngay, không cần mở lại app. Nếu không báo được cho khóa thật, app hiện cảnh báo reset khóa bằng tay.
+- Nhật ký hiện tên sự kiện thân thiện cho chủ nhà (không dùng tên mã như RTC_TAMPER, LOCKOUT). Tạm khóa bàn phím, chặn lệnh lạ, đồng hồ sai giờ và cửa mở bất thường được đánh dấu cảnh báo, có câu giải thích ngắn. Mã sự kiện và `batt_mv` (bản ghi `0x01`) chỉ hiện ở chế độ demo, tức là khi đang dùng khóa giả (`app/lib/logs/log_events.dart`).
 - Ghép với khóa giả lưu cờ `lock.source.v1 = mock`. Mở lại app thì khôi phục lên khóa giả, không rơi vào transport BLE chưa có.
 
 ## Còn dở
@@ -28,5 +29,7 @@
 
 ## Bước tiếp theo
 1. Chốt bố cục metadata `RESP_LOGS` với TV4 và sửa SPEC hoặc app cho khớp.
-2. Viết transport BLE thật (`flutter_blue_plus`) theo giao diện `LockTransport` hiện có. Dùng lại `BleFrameCodec` cho mọi lệnh Mode B.
-3. Cùng TV4 thử ghép đôi, huỷ ghép đôi và ghép lại trên Android với ESP32 thật, rồi mới thử thu hồi PIN qua BLE. Luôn chạy `flutter analyze` và `flutter test` trong `app/`.
+2. **(B) Cảnh báo đồng hồ khóa:** đọc `rtc_trusted` trong `RESP_NONCE`. Nếu là `false` thì hiện banner kiểu "Đồng hồ của khóa bị sai giờ, PIN có thời hạn và PIN một lần tạm không dùng được" (SPEC §5, Attack 4). Khóa giả cần thêm nút giả lập tháo pin RTC (`rtc_trusted=false` + bản ghi `0x08`). Ước lượng: vừa.
+3. **(C) Đồng bộ giờ:** nút gửi `CMD_SYNC_TIME (0x21)` Mode B (`unix_utc` u32 LE, dùng `BleFrameCodec` dưới nonce của HELLO). Đọc `RESP_OK` (`ack 0x21`, `lock_state`, `batt_mv`, `unix_utc`) để hiện pin và giờ khóa, sau đó tắt banner B. Test theo vector_03 (kể cả sửa 1 bit). Khóa giả kiểm khung như firmware. Ước lượng: lớn.
+4. Viết transport BLE thật (`flutter_blue_plus`) theo giao diện `LockTransport` hiện có. Dùng lại `BleFrameCodec` cho mọi lệnh Mode B.
+5. Cùng TV4 thử ghép đôi, huỷ ghép đôi và ghép lại trên Android với ESP32 thật, rồi mới thử thu hồi PIN qua BLE. Luôn chạy `flutter analyze` và `flutter test` trong `app/`.
