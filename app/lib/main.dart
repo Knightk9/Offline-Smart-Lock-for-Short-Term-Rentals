@@ -1,16 +1,37 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'crypto/offline_pin.dart';
 import 'screens/log_screen.dart';
 import 'screens/pin_screen.dart';
 import 'transport/lock_transport.dart';
 import 'transport/mock_lock_transport.dart';
 
-void main() => runApp(OwnerApp(transport: MockLockTransport()));
+void main() => runApp(
+  OwnerApp(
+    transport: MockLockTransport(),
+    pinEngine: OfflinePinEngine(
+      kPin: deriveKPin(
+        MockLockTransport.demoMasterSeed,
+        MockLockTransport.demoDeviceId,
+      ),
+    ),
+    deviceId: MockLockTransport.demoDeviceId,
+  ),
+);
 
 class OwnerApp extends StatelessWidget {
-  const OwnerApp({super.key, required this.transport});
+  const OwnerApp({
+    super.key,
+    required this.transport,
+    required this.pinEngine,
+    required this.deviceId,
+    this.clock = DateTime.now,
+  });
 
   final LockTransport transport;
+  final OfflinePinEngine pinEngine;
+  final int deviceId;
+  final DateTime Function() clock;
 
   @override
   Widget build(BuildContext context) {
@@ -26,14 +47,18 @@ class OwnerApp extends StatelessWidget {
       supportedLocales: const [Locale('vi')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: ThemeData(colorScheme: colors),
-      home: _Home(transport: transport),
+      home: _Home(
+        transport: transport,
+        pin: PinScreen(engine: pinEngine, deviceId: deviceId, clock: clock),
+      ),
     );
   }
 }
 
 class _Home extends StatefulWidget {
-  const _Home({required this.transport});
+  const _Home({required this.transport, required this.pin});
   final LockTransport transport;
+  final PinScreen pin;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -72,7 +97,7 @@ class _HomeState extends State<_Home> {
             child: IndexedStack(
               index: _tab,
               children: [
-                const PinScreen(),
+                widget.pin,
                 LogScreen(transport: widget.transport),
               ],
             ),

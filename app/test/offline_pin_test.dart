@@ -8,7 +8,7 @@ import 'package:smart_lock_owner/crypto/offline_pin.dart';
 // publishes it.
 const _deviceId = 0xA1B2C3D4;
 final _seed = Uint8List.fromList(List.generate(32, (i) => i));
-const _hour = 499111; // 2026-12-08 13:00 UTC
+const _hour = 499111; // 2026-12-09 07:00 UTC
 
 String _hex(List<int> b) =>
     b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();

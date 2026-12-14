@@ -1,24 +1,80 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../crypto/offline_pin.dart';
+
 class PinScreen extends StatefulWidget {
-  const PinScreen({super.key});
+  const PinScreen({
+    super.key,
+    required this.engine,
+    required this.deviceId,
+    this.clock = DateTime.now,
+  });
+
+  final OfflinePinEngine engine;
+  final int deviceId;
+  final DateTime Function() clock;
 
   @override
   State<PinScreen> createState() => _PinScreenState();
 }
 
 class _PinScreenState extends State<PinScreen> {
-  static const _samples = {
-    'Có thời hạn': '012 345 678',
-    'Một lần': '123 456 789',
-    'Vĩnh viễn': '987 654 321',
+  static const _types = {
+    PinType.duration: 'Có thời hạn',
+    PinType.oneTime: 'Một lần',
+    PinType.permanent: 'Vĩnh viễn',
   };
-  String _type = _samples.keys.first;
-  bool _visible = false;
+  static const _durations = [1, 4, 12, 24, 48, 72, 168, 336, 672];
+
+  PinType _type = PinType.duration;
+  int _hours = 24;
+
+  /// Start of the validity window, always on a whole UTC hour.
+  late int _startHour = hourFromUtc(widget.clock().toUtc());
+  String? _pin;
+
+  DateTime get _startUtc =>
+      DateTime.fromMillisecondsSinceEpoch(_startHour * 3600000, isUtc: true);
+
+  void _update(VoidCallback change) => setState(() {
+    change();
+    _pin = null;
+  });
+
+  void _generate() => setState(() {
+    _pin = widget.engine.generateOfflinePin(
+      deviceId: widget.deviceId,
+      startHourUtc: _startHour,
+      durationHours: _type == PinType.duration ? _hours : 0,
+      type: _type,
+    );
+  });
+
+  Future<void> _pickStart() async {
+    final current = _startUtc.toLocal();
+    final today = widget.clock();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: DateTime(today.year, today.month, today.day),
+      lastDate: today.add(const Duration(days: 365)),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current.hour, minute: 0),
+      helpText: 'Chọn giờ bắt đầu',
+    );
+    if (time == null) return;
+    final local = DateTime(date.year, date.month, date.day, time.hour);
+    _update(() => _startHour = hourFromUtc(local.toUtc()));
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final pin = _pin;
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
@@ -33,17 +89,35 @@ class _PinScreenState extends State<PinScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.key_rounded, color: Color(0xff8de6cf)),
-                  SizedBox(width: 8),
-                  Text('PIN mẫu', style: TextStyle(color: Colors.white)),
+                  const Icon(Icons.key_rounded, color: Color(0xff8de6cf)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      pin == null ? 'Chưa tạo PIN' : 'PIN ${_types[_type]}',
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
+                  if (pin != null)
+                    IconButton(
+                      tooltip: 'Sao chép PIN',
+                      color: Colors.white,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: pin));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Đã sao chép PIN')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded),
+                    ),
                 ],
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
               FittedBox(
                 child: Text(
-                  _visible ? _samples[_type]! : '••• ••• •••',
+                  pin == null ? '••• ••• •••' : _group(pin),
+                  semanticsLabel: pin?.split('').join(' '),
                   style: const TextStyle(
                     fontSize: 36,
                     fontWeight: FontWeight.w600,
@@ -51,6 +125,11 @@ class _PinScreenState extends State<PinScreen> {
                     color: Colors.white,
                   ),
                 ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _validity(),
+                style: const TextStyle(color: Color(0xffb7d4d9)),
               ),
             ],
           ),
@@ -61,34 +140,82 @@ class _PinScreenState extends State<PinScreen> {
         Wrap(
           spacing: 8,
           children: [
-            for (final type in _samples.keys)
+            for (final entry in _types.entries)
               ChoiceChip(
-                label: Text(type),
-                selected: type == _type,
+                label: Text(entry.value),
+                selected: entry.key == _type,
                 showCheckmark: false,
-                onSelected: (_) => setState(() {
-                  _type = type;
-                  _visible = false;
-                }),
+                onSelected: (_) => _update(() => _type = entry.key),
               ),
           ],
         ),
+        const SizedBox(height: 16),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.schedule_rounded),
+          title: const Text('Bắt đầu'),
+          subtitle: Text(_formatLocal(_startUtc)),
+          trailing: const Icon(Icons.edit_calendar_outlined),
+          onTap: _pickStart,
+        ),
+        if (_type == PinType.duration)
+          DropdownButtonFormField<int>(
+            key: const ValueKey('duration'),
+            initialValue: _hours,
+            decoration: const InputDecoration(
+              labelText: 'Thời lượng',
+              prefixIcon: Icon(Icons.timelapse_rounded),
+            ),
+            items: [
+              for (final h in _durations)
+                DropdownMenuItem(value: h, child: Text(_durationLabel(h))),
+            ],
+            onChanged: (h) => _update(() => _hours = h ?? _hours),
+          ),
         const SizedBox(height: 20),
         FilledButton.icon(
-          onPressed: () => setState(() => _visible = !_visible),
-          icon: Icon(
-            _visible
-                ? Icons.visibility_off_outlined
-                : Icons.visibility_outlined,
-          ),
-          label: Text(_visible ? 'Ẩn PIN mẫu' : 'Xem PIN mẫu'),
+          onPressed: _generate,
+          icon: const Icon(Icons.password_rounded),
+          label: const Text('Tạo PIN'),
         ),
         const SizedBox(height: 12),
         const Text(
-          'Mã minh họa chỉ dùng để xem trước giao diện.',
+          'Mã tạo offline, khóa tự kiểm tra theo giờ UTC.',
           textAlign: TextAlign.center,
         ),
       ],
     );
+  }
+
+  String _validity() {
+    final start = _formatLocal(_startUtc);
+    return switch (_type) {
+      PinType.duration =>
+        'Từ $start đến ${_formatLocal(_startUtc.add(Duration(hours: _hours)))}',
+      PinType.oneTime => 'Dùng một lần, từ $start',
+      PinType.permanent => 'Không hết hạn, từ $start',
+    };
+  }
+
+  static String _group(String pin) =>
+      '${pin.substring(0, 3)} ${pin.substring(3, 6)} ${pin.substring(6)}';
+
+  static String _durationLabel(int hours) {
+    if (hours < 24) return '$hours giờ';
+    final days = hours ~/ 24;
+    return days == 7 ? '1 tuần' : (days == 28 ? '4 tuần' : '$days ngày');
+  }
+
+  static String _formatLocal(DateTime utc) {
+    final t = utc.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final offset = t.timeZoneOffset;
+    final sign = offset.isNegative ? '-' : '+';
+    final abs = offset.abs();
+    final zone = abs.inMinutes % 60 == 0
+        ? 'GMT$sign${abs.inHours}'
+        : 'GMT$sign${abs.inHours}:${two(abs.inMinutes % 60)}';
+    return '${two(t.day)}/${two(t.month)}/${t.year} '
+        '${two(t.hour)}:${two(t.minute)} ($zone)';
   }
 }

@@ -1,25 +1,52 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:smart_lock_owner/crypto/offline_pin.dart';
 import 'package:smart_lock_owner/main.dart';
 import 'package:smart_lock_owner/transport/mock_lock_transport.dart';
 
+/// 2026-12-09 07:25 UTC, i.e. T = 499111 (same hour as offline_pin_test).
+DateTime _clock() => DateTime.utc(2026, 12, 9, 7, 25);
+
+OwnerApp _app(MockLockTransport transport) => OwnerApp(
+  transport: transport,
+  pinEngine: OfflinePinEngine(
+    kPin: deriveKPin(
+      MockLockTransport.demoMasterSeed,
+      MockLockTransport.demoDeviceId,
+    ),
+  ),
+  deviceId: MockLockTransport.demoDeviceId,
+  clock: _clock,
+);
+
+Future<void> _generate(WidgetTester tester) async {
+  final button = find.byIcon(Icons.password_rounded);
+  await tester.scrollUntilVisible(button, 100);
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+  // Scroll back so the PIN card is on screen.
+  await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
+}
+
 void main() {
-  testWidgets('preview a sample PIN, browse both pages and return', (
+  testWidgets('generate a PIN, browse both log pages and return', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(OwnerApp(transport: MockLockTransport()));
+    await tester.pumpWidget(_app(MockLockTransport()));
     await tester.pumpAndSettle();
     expect(find.text('Mô phỏng'), findsOneWidget);
-    await tester.tap(find.text('Xem PIN mẫu'));
+    expect(find.text('Chưa tạo PIN'), findsOneWidget);
+    await _generate(tester);
     await tester.pumpAndSettle();
-    expect(find.text('012 345 678'), findsOneWidget);
+    expect(find.text('956 481 967'), findsOneWidget); // Duration, 24 h
     await tester.tap(find.text('Một lần'));
     await tester.pumpAndSettle();
-    expect(find.text('012 345 678'), findsNothing);
+    expect(find.text('956 481 967'), findsNothing);
+    expect(find.text('Chưa tạo PIN'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
@@ -39,15 +66,13 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.dialpad_rounded));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Xem PIN mẫu'));
+    await _generate(tester);
     await tester.pumpAndSettle();
-    expect(find.text('123 456 789'), findsOneWidget);
+    expect(find.text('503 215 314'), findsOneWidget); // One-time
   });
 
   testWidgets('empty mock shows no paging controls', (tester) async {
-    await tester.pumpWidget(
-      OwnerApp(transport: MockLockTransport(eventCount: 0)),
-    );
+    await tester.pumpWidget(_app(MockLockTransport(eventCount: 0)));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
@@ -62,7 +87,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(OwnerApp(transport: MockLockTransport()));
+    await tester.pumpWidget(_app(MockLockTransport()));
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Đã xác minh'), findsOneWidget);
@@ -117,7 +142,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final mock = MockLockTransport(eventCount: 50)..tamperRecord(20, 3);
-    await tester.pumpWidget(OwnerApp(transport: mock));
+    await tester.pumpWidget(_app(mock));
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Nhật ký đã bị sửa'), findsOneWidget);
@@ -130,5 +155,33 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Sai chuỗi hash'), findsOneWidget);
+  });
+
+  testWidgets('PIN screen: duration picker, permanent PIN with leading zero', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(_app(MockLockTransport()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('duration')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('4 tuần').last);
+    await tester.pumpAndSettle();
+    await _generate(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('150 759 067'), findsOneWidget); // 672 h
+    expect(find.textContaining('đến 06/01/2027'), findsOneWidget);
+
+    await tester.tap(find.text('Vĩnh viễn'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('duration')), findsNothing);
+    await _generate(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('009 485 750'), findsOneWidget);
+    expect(find.textContaining('Không hết hạn'), findsOneWidget);
   });
 }

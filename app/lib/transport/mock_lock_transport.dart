@@ -7,6 +7,11 @@ import 'lock_transport.dart';
 
 /// In-memory payloads only. No device connection or BLE authentication.
 final class MockLockTransport implements LockTransport {
+  /// Demo provisioning data (SPEC §2.1). Public on purpose: mock only.
+  static const demoDeviceId = 0xA1B2C3D4;
+  static Uint8List get demoMasterSeed =>
+      Uint8List.fromList(List.generate(32, (i) => i));
+
   MockLockTransport({int eventCount = 8}) {
     RangeError.checkValueInInterval(eventCount, 0, 0x10000, 'eventCount');
     _oldestLogId = max(0, eventCount - LogPage.capacity);
