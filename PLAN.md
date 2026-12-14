@@ -11,4 +11,6 @@ Mục tiêu demo offline bằng dữ liệu giả trong `app/`. Bỏ BLE thật,
 
 ## Điều kiện xác nhận khớp JSON
 
-[JSON hiện có](tests/vectors/ble_v1_test_vectors.json) dùng TOTP và log 12 byte, 8 bản ghi/trang. Bộ `tests/vectors/crypto_vectors_v1.json` theo §9 chưa có. Trong lúc chờ TV4, dùng dữ liệu kiểm thử cố định trong `app/test/`. Chỉ xác nhận khớp khi test Dart đối chiếu đúng từng byte của `K_PIN`, PIN, `PinHash_8B` và chuỗi hash với bộ JSON mới.
+**Đã đối chiếu** với [`tests/vectors/crypto_vectors_v1.json`](tests/vectors/crypto_vectors_v1.json) của TV4 (§9). `app/test/crypto_vectors_test.dart` đọc trực tiếp file này và báo lỗi nếu thiếu. Test khớp từng byte `K_ENC`, `K_MAC`, `K_PIN`, PIN và số vòng cycle-walking (vector 07–10), `PinHash_8B`, hash thu hồi (vector 04) và chuỗi hash log (vector 05, 12, gồm cả trường hợp bị sửa).
+
+Chưa khớp: metadata 6 byte của `RESP_LOGS`. SPEC §3.3 ghi `total_logs || returned_count || oldest_log_id || reserved`, còn vector_05 dùng `total_logs || start_idx || count || reserved`. App vẫn theo SPEC cho đến khi nhóm chốt.
