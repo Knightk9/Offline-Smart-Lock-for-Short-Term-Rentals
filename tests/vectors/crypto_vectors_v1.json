@@ -1,0 +1,342 @@
+{
+  "spec_version": "1.0",
+  "frozen_config": {
+    "ble_endianness": "little-endian",
+    "crypto_hash_endianness": "big-endian",
+    "feistel_bits": 30,
+    "feistel_rounds": 6,
+    "use_cycle_walking": true,
+    "enable_variance": false,
+    "auth_tag_bits": 17,
+    "pbkdf2_iterations": 10000,
+    "log_record_size": 20,
+    "logs_per_page": 6
+  },
+  "gatt_uuids": {
+    "service": "7A100001-4E2B-4C8F-9A3D-8F1C2B3D4E5F",
+    "rx_cmd": "7A100002-4E2B-4C8F-9A3D-8F1C2B3D4E5F",
+    "tx_resp": "7A100003-4E2B-4C8F-9A3D-8F1C2B3D4E5F",
+    "cccd": "0x2902"
+  },
+  "vector_01_hkdf_key_derivation": {
+    "description": "HKDF-SHA256 key separation from 32B Master_Seed with salt = uint32_BE(device_id)",
+    "master_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "device_id": 2712847316,
+    "device_id_hex": "a1b2c3d4",
+    "salt_be_hex": "a1b2c3d4",
+    "k_enc_16b_hex": "21485a788c20045a51c987ca7639e8ca",
+    "k_mac_32b_hex": "354999cfd0d52547e5037d23ae35c087bab2134308d69e9529b2f7cf56d6e94a",
+    "k_pin_32b_hex": "5ac9c5a31bbd621fcea2038dc569f5d1d8d3f592c112026f5574975dcc32082f"
+  },
+  "vector_02_ble_cmd_unlock_and_provisioning": {
+    "description": "BLE Provisioning (0x01/0x81/0x02) + Unlock (0x10/0x90/0x20/0x80) + 1-bit Tamper/Replay fixtures",
+    "provisioning": {
+      "confirm_nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "epoch_utc": 1796799600,
+      "cmd_provision_init_hex": "01010000",
+      "resp_provision_seed_hex": "01810234000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fa0a1a2a3a4a5a6a7a8a9aaabacadaeafd4c3b2a1",
+      "cmd_provision_confirm": {
+        "header_hex": "01020110",
+        "iv_hex": "11223344556677889900aabbccddeeff",
+        "plaintext_hex": "31304b4f",
+        "ciphertext_hex": "32cfd4e17fb56f5148369c9e17313839",
+        "hmac_tag_hex": "795396d9e776ff1e2520d555b3d3d314",
+        "full_frame_hex": "0102011011223344556677889900aabbccddeeff32cfd4e17fb56f5148369c9e17313839795396d9e776ff1e2520d555b3d3d314",
+        "total_bytes": 52
+      },
+      "resp_ok": {
+        "header_hex": "01800310",
+        "iv_hex": "ffeeddccbbaa00998877665544332211",
+        "plaintext_hex": "02003c0f70fc186b",
+        "ciphertext_hex": "ddce55c77d2a384d13092ee62aef6255",
+        "hmac_tag_hex": "3a4dd91da764b17ed6dc3a11beec02c3",
+        "full_frame_hex": "01800310ffeeddccbbaa00998877665544332211ddce55c77d2a384d13092ee62aef62553a4dd91da764b17ed6dc3a11beec02c3",
+        "total_bytes": 52
+      }
+    },
+    "unlock_session": {
+      "nonce_hex": "102030405060708090a0b0c0d0e0f001",
+      "cmd_hello_hex": "01100000",
+      "resp_nonce_hex": "0190021a102030405060708090a0b0c0d0e0f00100010000000000000000",
+      "cmd_unlock": {
+        "header_hex": "01200110",
+        "iv_hex": "2122232425262728292a2b2c2d2e2f30",
+        "plaintext_hex": "01000000",
+        "ciphertext_hex": "2e9daac5b89d859468fb10c5e8179e80",
+        "hmac_tag_hex": "3d83406fe3b7ff8ce1d720ee179e2cec",
+        "full_frame_hex": "012001102122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
+        "total_bytes": 52
+      },
+      "resp_ok": {
+        "header_hex": "01800310",
+        "iv_hex": "3132333435363738393a3b3c3d3e3f40",
+        "plaintext_hex": "20010e0f00fe186b",
+        "ciphertext_hex": "5072abb0cddfd3352573733aa07678a7",
+        "hmac_tag_hex": "8f26a46e82efeed3aa55ffc1c0c2febc",
+        "full_frame_hex": "018003103132333435363738393a3b3c3d3e3f405072abb0cddfd3352573733aa07678a78f26a46e82efeed3aa55ffc1c0c2febc",
+        "total_bytes": 52
+      }
+    },
+    "negative_cases": {
+      "tampered_ciphertext_1bit_hex": "012001102122232425262728292a2b2c2d2e2f302e9daac5b89c859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
+      "tampered_tag_1bit_hex": "012001102122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2ced",
+      "tampered_iv_1bit_hex": "01200110a122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
+      "reflected_header_flag_hex": "012003102122232425262728292a2b2c2d2e2f302e9daac5b89d859468fb10c5e8179e803d83406fe3b7ff8ce1d720ee179e2cec",
+      "replay_wrong_nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "expected_error": "ERR_HMAC_FAILED"
+    }
+  },
+  "vector_03_ble_cmd_sync_time": {
+    "description": "BLE CMD_SYNC_TIME (0x21) restoring DS3231 UTC + tz_offset_min + 1-bit CT tamper",
+    "nonce_hex": "778899aabbccddeeff00112233445566",
+    "epoch_utc": 1796803200,
+    "tz_offset_min": 420,
+    "cmd_sync_time": {
+      "header_hex": "01210110",
+      "iv_hex": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "plaintext_hex": "800a196ba401",
+      "ciphertext_hex": "94c79bc0902ac3da0fd3a19665706c6a",
+      "hmac_tag_hex": "38fed9398d6830ea6cd7fd79bf0de404",
+      "full_frame_hex": "012101100f1e2d3c4b5a69788796a5b4c3d2e1f094c79bc0902ac3da0fd3a19665706c6a38fed9398d6830ea6cd7fd79bf0de404",
+      "total_bytes": 52
+    },
+    "tampered_ciphertext_1bit_hex": "012101100f1e2d3c4b5a69788796a5b4c3d2e1f090c79bc0902ac3da0fd3a19665706c6a38fed9398d6830ea6cd7fd79bf0de404",
+    "expected_tamper_error": "ERR_HMAC_FAILED"
+  },
+  "vector_04_ble_cmd_blacklist_pin": {
+    "description": "BLE CMD_BLACKLIST_PIN (0x24) + CMD_CHANGE_MASTER_PIN (0x23) + CMD_UNPAIR (0x30)",
+    "nonce_hex": "2233445566778899aabbccddeeff0011",
+    "target_pin_hash_8b_hex": "1706056097dcf8be",
+    "expire_hour_utc": 499168,
+    "cmd_blacklist_pin": {
+      "header_hex": "01240110",
+      "iv_hex": "90817263544536271809aabbccddeeff",
+      "plaintext_hex": "1706056097dcf8bee09d0700",
+      "ciphertext_hex": "56c45692600c569a569c2fd162f84607",
+      "hmac_tag_hex": "2cc97e8403857b6e0a5ff9c7913ffc75",
+      "full_frame_hex": "0124011090817263544536271809aabbccddeeff56c45692600c569a569c2fd162f846072cc97e8403857b6e0a5ff9c7913ffc75",
+      "total_bytes": 52
+    },
+    "tampered_tag_1bit_hex": "0124011090817263544536271809aabbccddeeff56c45692600c569a569c2fd162f846072cc97e8403857b6e0a5ff9c7913fec75",
+    "expected_tamper_error": "ERR_HMAC_FAILED",
+    "cmd_change_master_pin_sample": {
+      "nonce_hex": "33445566778899aabbccddeeff001122",
+      "new_pin_ascii": "654321",
+      "frame": {
+        "header_hex": "01230110",
+        "iv_hex": "0112233445566778899aabbccddeeff0",
+        "plaintext_hex": "06363534333231",
+        "ciphertext_hex": "ddc404719798695f4997692fe0178de7",
+        "hmac_tag_hex": "70bb2828acc9f266e4fa298af08bc23b",
+        "full_frame_hex": "012301100112233445566778899aabbccddeeff0ddc404719798695f4997692fe0178de770bb2828acc9f266e4fa298af08bc23b",
+        "total_bytes": 52
+      }
+    },
+    "cmd_unpair_sample": {
+      "nonce_hex": "deadbeefcafebabe0123456789abcdef",
+      "confirm_magic_hex": "554e5052",
+      "frame": {
+        "header_hex": "01300110",
+        "iv_hex": "6162636465666768696a6b6c6d6e6f70",
+        "plaintext_hex": "52504e55",
+        "ciphertext_hex": "c016ce9ac1b7eaa1af20969ee7ac6471",
+        "hmac_tag_hex": "68e56a3ed76eba17ba4c9bb9c6addd99",
+        "full_frame_hex": "013001106162636465666768696a6b6c6d6e6f70c016ce9ac1b7eaa1af20969ee7ac647168e56a3ed76eba17ba4c9bb9c6addd99",
+        "total_bytes": 52
+      }
+    }
+  },
+  "vector_05_ble_get_logs_page_6x20b": {
+    "description": "BLE CMD_GET_LOGS -> RESP_LOGS_PAGE with 6x20B Hash-Chained records (164B <= 182B at MTU=185)",
+    "nonce_hex": "5566778899aabbccddeeff0011223344",
+    "mtu_single_frame": 185,
+    "cmd_get_logs": {
+      "header_hex": "01220110",
+      "iv_hex": "4142434445464748494a4b4c4d4e4f50",
+      "plaintext_hex": "000006",
+      "ciphertext_hex": "3370cda0424833ad0dc5644008c2a0ee",
+      "hmac_tag_hex": "dfd927c2e8a48d1bbf9eab5b2917bc85",
+      "full_frame_hex": "012201104142434445464748494a4b4c4d4e4f503370cda0424833ad0dc5644008c2a0eedfd927c2e8a48d1bbf9eab5b2917bc85",
+      "total_bytes": 52
+    },
+    "resp_logs_page_6_records": {
+      "header_hex": "01a20780",
+      "iv_hex": "5152535455565758595a5b5c5d5e5f60",
+      "plaintext_hex": "0c00000006000100acfc186b01000e0f00004f0b562a3ab685ab0200e8fc186b02001706056038b0ecc405076a77030024fd186b040300000000079b669bfad97040040060fd186b06020000000097dad8d64d151a7705009cfd186b070017060560f5f5df40e1bc44290600d8fd186b0300000000001eb81037476dd042",
+      "ciphertext_hex": "f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e6824ad839e8ced4e9a054927aa20228951f85368f63243f9d23fe5e949ee6bff7e4701a5cb1d837c8bc93d645cc71b1baeab7a057d03142c66a0e2a34c6cddc20d7af2bd0a2f6a952c8c31cbdc30fd76062270f6df7119344be7b52fb64066a71e2",
+      "hmac_tag_hex": "67985376cf5c54b5128d882284eff92b",
+      "full_frame_hex": "01a207805152535455565758595a5b5c5d5e5f60f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e6824ad839e8ced4e9a054927aa20228951f85368f63243f9d23fe5e949ee6bff7e4701a5cb1d837c8bc93d645cc71b1baeab7a057d03142c66a0e2a34c6cddc20d7af2bd0a2f6a952c8c31cbdc30fd76062270f6df7119344be7b52fb64066a71e267985376cf5c54b5128d882284eff92b",
+      "total_bytes": 164
+    },
+    "records_20b_hex": [
+      "0100acfc186b01000e0f00004f0b562a3ab685ab",
+      "0200e8fc186b02001706056038b0ecc405076a77",
+      "030024fd186b040300000000079b669bfad97040",
+      "040060fd186b06020000000097dad8d64d151a77",
+      "05009cfd186b070017060560f5f5df40e1bc4429",
+      "0600d8fd186b0300000000001eb81037476dd042"
+    ]
+  },
+  "vector_06_ble_fallback_chunking_mtu23": {
+    "description": "2-byte Fallback Chunking of 164B RESP_LOGS_PAGE frame at MTU=23B (max slice 18B -> 10 chunks)",
+    "mtu": 23,
+    "max_slice_bytes": 18,
+    "chunk_count": 10,
+    "chunks_hex": [
+      "000a01a207805152535455565758595a5b5c5d5e",
+      "010a5f60f44dff3a0518d77b3eb7234f14c374ec",
+      "020adffcf2233d400fbf22ce6aaf5f47e6824ad8",
+      "030a39e8ced4e9a054927aa20228951f85368f63",
+      "040a243f9d23fe5e949ee6bff7e4701a5cb1d837",
+      "050ac8bc93d645cc71b1baeab7a057d03142c66a",
+      "060a0e2a34c6cddc20d7af2bd0a2f6a952c8c31c",
+      "070abdc30fd76062270f6df7119344be7b52fb64",
+      "080a066a71e267985376cf5c54b5128d882284ef",
+      "090af92b"
+    ],
+    "reassembled_frame_hex": "01a207805152535455565758595a5b5c5d5e5f60f44dff3a0518d77b3eb7234f14c374ecdffcf2233d400fbf22ce6aaf5f47e6824ad839e8ced4e9a054927aa20228951f85368f63243f9d23fe5e949ee6bff7e4701a5cb1d837c8bc93d645cc71b1baeab7a057d03142c66a0e2a34c6cddc20d7af2bd0a2f6a952c8c31cbdc30fd76062270f6df7119344be7b52fb64066a71e267985376cf5c54b5128d882284eff92b"
+  },
+  "vector_07_offline_pin_duration_45h_cycle_walk": {
+    "description": "Offline PIN Duration=45h exercising Cycle-Walking >= 2 iterations",
+    "device_id": 2712847316,
+    "start_hour_utc": 499123,
+    "duration_hours": 45,
+    "pin_type": 0,
+    "end_hour_utc": 499168,
+    "k_t_hex": "884af3bd9124aa60a025d76212b8da4b203787e4258eb6acb20b2a49957821e6",
+    "auth_tag_17bit": 31598,
+    "auth_tag_hex": "0x07b6e",
+    "plaintext_30bit": 23624558,
+    "plaintext_30bit_hex": "0x01687b6e",
+    "cycle_walk_steps": 2,
+    "intermediate_values_hex": [
+      "0x3f1b9455",
+      "0x10276b83"
+    ],
+    "pin_code": "271018883",
+    "pin_hash_8b_hex": "1706056097dcf8be",
+    "verify_activation_utc_sec": 1796850120,
+    "verify_phase1_reuse_utc_sec": 1796950800,
+    "verify_expired_utc_sec": 1797008400
+  },
+  "vector_08_offline_pin_duration_2h_late_reject": {
+    "description": "Offline PIN Short Duration=2h verifying delta < d enforcement (late activation at delta=5 rejected)",
+    "device_id": 2712847316,
+    "start_hour_utc": 499111,
+    "duration_hours": 2,
+    "pin_type": 0,
+    "end_hour_utc": 499113,
+    "k_t_hex": "f35638b908f685df0a22b5faf135537bc0ae6354aae1bd67f8a29f79138c2fc2",
+    "auth_tag_17bit": 28983,
+    "plaintext_30bit_hex": "0x00107137",
+    "cycle_walk_steps": 2,
+    "pin_code": "254511199",
+    "pin_hash_8b_hex": "36a5e907b73debf0",
+    "valid_at_delta_1_utc_sec": 1796803200,
+    "late_reject_delta_5_utc_sec": 1796817600,
+    "expected_late_status": "SL_ERR_PIN_EXPIRED"
+  },
+  "vector_09_offline_pin_onetime": {
+    "description": "Offline PIN One-time (d=0, type=1) single use within 24h window",
+    "device_id": 2712847316,
+    "start_hour_utc": 499112,
+    "duration_hours": 0,
+    "pin_type": 1,
+    "expire_hour_utc": 499136,
+    "k_t_hex": "56e3872cdcb60366b061e72f152d7c1d212e4db6da15d0162fda13138e67d068",
+    "auth_tag_17bit": 19747,
+    "plaintext_30bit_hex": "0x00024d23",
+    "cycle_walk_steps": 1,
+    "pin_code": "640042546",
+    "pin_hash_8b_hex": "d6caafffa7347fdb",
+    "verify_first_use_utc_sec": 1796814000,
+    "expected_second_use_status": "SL_ERR_REPLAY_DETECTED"
+  },
+  "vector_10_offline_pin_permanent": {
+    "description": "Offline PIN Permanent (d=0, type=2) surviving rtc_trusted=false once in Whitelist W",
+    "device_id": 2712847316,
+    "start_hour_utc": 499113,
+    "duration_hours": 0,
+    "pin_type": 2,
+    "end_hour_utc": 4294967295,
+    "end_hour_utc_hex": "0xffffffff",
+    "k_t_hex": "f07fc6f1b20b51cf10e4e285f9331fdc724a6cd1e527160a11d2d5b7f362acea",
+    "auth_tag_17bit": 120966,
+    "plaintext_30bit_hex": "0x0005d886",
+    "cycle_walk_steps": 1,
+    "pin_code": "148758633",
+    "pin_hash_8b_hex": "88e9d3c924e2c3a7",
+    "verify_activation_utc_sec": 1796821200
+  },
+  "vector_11_master_pin_pbkdf2": {
+    "description": "Master PIN 6-digit PBKDF2-HMAC-SHA256 (16B salt, 10,000 iterations, 32B output)",
+    "pin_ascii": "123456",
+    "salt_16b_hex": "9f8e7d6c5b4a39281706f5e4d3c2b1a0",
+    "iterations": 10000,
+    "dklen": 32,
+    "hash_32b_hex": "7b6fda4de5dbbe43b9edf06e0ca7be5e3347bee0e232c16afce8f647f38efde1"
+  },
+  "vector_12_audit_log_hash_chain_5_records": {
+    "description": "Audit Log 20B Hash-Chain (5 chained records from genesis + 1-byte tamper at record #3)",
+    "genesis_anchor_hex": "0000000000000000",
+    "records": [
+      {
+        "index": 0,
+        "log_id": 1,
+        "timestamp_utc": 1796799660,
+        "event_type": 1,
+        "result_code": 0,
+        "pin_short_id_hex": "0e0f0000",
+        "record_20b_hex": "0100acfc186b01000e0f00004f0b562a3ab685ab",
+        "chain_hash_8b_hex": "4f0b562a3ab685ab"
+      },
+      {
+        "index": 1,
+        "log_id": 2,
+        "timestamp_utc": 1796799720,
+        "event_type": 2,
+        "result_code": 0,
+        "pin_short_id_hex": "17060560",
+        "record_20b_hex": "0200e8fc186b02001706056038b0ecc405076a77",
+        "chain_hash_8b_hex": "38b0ecc405076a77"
+      },
+      {
+        "index": 2,
+        "log_id": 3,
+        "timestamp_utc": 1796799780,
+        "event_type": 4,
+        "result_code": 3,
+        "pin_short_id_hex": "00000000",
+        "record_20b_hex": "030024fd186b040300000000079b669bfad97040",
+        "chain_hash_8b_hex": "079b669bfad97040"
+      },
+      {
+        "index": 3,
+        "log_id": 4,
+        "timestamp_utc": 1796799840,
+        "event_type": 6,
+        "result_code": 2,
+        "pin_short_id_hex": "00000000",
+        "record_20b_hex": "040060fd186b06020000000097dad8d64d151a77",
+        "chain_hash_8b_hex": "97dad8d64d151a77"
+      },
+      {
+        "index": 4,
+        "log_id": 5,
+        "timestamp_utc": 1796799900,
+        "event_type": 7,
+        "result_code": 0,
+        "pin_short_id_hex": "17060560",
+        "record_20b_hex": "05009cfd186b070017060560f5f5df40e1bc4429",
+        "chain_hash_8b_hex": "f5f5df40e1bc4429"
+      }
+    ],
+    "final_chain_hash_hex": "f5f5df40e1bc4429",
+    "tamper_case": {
+      "tampered_record_index": 2,
+      "tampered_record_20b_hex": "030024fd186b050300000000079b669bfad97040",
+      "expected_valid": false,
+      "expected_failing_index": 2
+    }
+  }
+}

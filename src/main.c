@@ -1,0 +1,1 @@
+//Điểm vào chương trình (app_main / main), khởi tạo HAL, BLE, Storage và chạy FSM

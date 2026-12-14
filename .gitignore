@@ -38,3 +38,9 @@ managed_components/
 .cache/
 compile_commands.json
 
+# Host Tests & Coverage
+*.o
+*.gcda
+*.gcno
+*.gcov
+
