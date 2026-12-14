@@ -13,6 +13,16 @@
 #include "sl_types.h"
 
 /**
+ * @brief GAP advertising policy mode for the SmartLock peripheral.
+ */
+/* cppcheck-suppress misra-c2012-2.3 ; used by ESP32 NimBLE wrapper */
+/* cppcheck-suppress misra-c2012-2.4 ; used by ESP32 NimBLE wrapper */
+typedef enum {
+    SL_BLE_ADV_MODE_SETUP  = 0x00U, /**< Setup Mode (120s, 100ms, LE SC + OLED Passkey pairing). */
+    SL_BLE_ADV_MODE_NORMAL = 0x01U  /**< Normal Mode (30s, 50ms, bonded Owner reconnect only). */
+} sl_ble_gatt_adv_mode_t;
+
+/**
  * @brief Callback invoked by NimBLE Security Manager to display the 6-digit pairing Passkey on OLED.
  *
  * @param[in] passkey   6-digit numeric pairing Passkey in `[0, 999999]`.
@@ -58,5 +68,41 @@ sl_status_t sl_ble_gatt_send_notify(const uint8_t *data, size_t len, void *user_
  * @return `SL_OK` on success; `SL_ERR_STORAGE_IO` if NimBLE bond store clear fails.
  */
 sl_status_t sl_ble_gatt_clear_bonds(void);
+
+/**
+ * @brief Start GAP advertising in either Setup Mode (120s) or Normal Mode (30s).
+ *
+ * @param[in] mode  Advertising mode (`SL_BLE_ADV_MODE_SETUP` or `SL_BLE_ADV_MODE_NORMAL`).
+ *
+ * @return `SL_OK` on success; `SL_ERR_INVALID_ARG` or `SL_ERR_CRYPTO_FAIL` on failure.
+ */
+sl_status_t sl_ble_gatt_start_adv(sl_ble_gatt_adv_mode_t mode);
+
+/**
+ * @brief Stop active GAP advertising if currently running.
+ *
+ * @return `SL_OK` on success; `SL_ERR_CRYPTO_FAIL` if NimBLE stop fails.
+ */
+sl_status_t sl_ble_gatt_stop_adv(void);
+
+/**
+ * @brief Schedule deferred disconnect and bond deletion after `RESP_OK` Notify completes.
+ *
+ * Intended for `sl_ble_callbacks_t::on_unpair` so the encrypted `RESP_OK` Notification
+ * finishes over the air (~200 ms) before terminating the BLE link and clearing bonds.
+ * If not currently connected, clears stored bonds immediately.
+ *
+ * @return `SL_OK` on success; `SL_ERR_STORAGE_IO` on bond wipe failure.
+ */
+sl_status_t sl_ble_gatt_disconnect_and_clear_bonds(void);
+
+/**
+ * @brief Check whether at least one bonded Owner peer exists in NimBLE storage.
+ *
+ * Safely returns `false` if the NimBLE GATT wrapper has not been initialized yet.
+ *
+ * @return `true` if a bond record is stored, `false` otherwise.
+ */
+bool sl_ble_gatt_has_bond(void);
 
 #endif /* SL_BLE_GATT_H */
