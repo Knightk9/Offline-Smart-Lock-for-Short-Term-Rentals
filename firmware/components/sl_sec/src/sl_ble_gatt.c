@@ -24,88 +24,42 @@
 #include "sl_crypto.h"
 #include <string.h>
 
-/** @brief ESP-IDF NimBLE NVS bond storage initializer (defined in nimble_port). */
 extern void ble_store_config_init(void);
 
-/** @brief Log tag for NimBLE GATT/SMP diagnostics. */
-#define SL_GATT_TAG "SL_BLE_GATT"
-
-/** @brief Target ATT MTU requested/advertised to peer (target >= 185B). */
-#define SL_GATT_PREFERRED_MTU 247U
-
-/** @brief Threshold below which 2-byte Fallback Chunking pacing applies. */
-#define SL_GATT_NO_CHUNK_MTU 185U
-
-/** @brief Inter-chunk Notify pacing interval in milliseconds (Fallback Chunking). */
-#define SL_GATT_CHUNK_PACING_MS 20U
-
-/** @brief Idle BLE disconnect timeout in microseconds (15 seconds). */
-#define SL_GATT_IDLE_TIMEOUT_US 15000000ULL
-
-/** @brief Deferred disconnect delay after RESP_OK / RESP_ERR(0x08) Notify (200 ms). */
-#define SL_GATT_DEFERRED_DISC_US 200000ULL
-
-/** @brief Setup advertising duration in milliseconds (120 seconds). */
-#define SL_GATT_ADV_SETUP_DURATION_MS 120000
-
-/** @brief Normal advertising duration in milliseconds (30 seconds). */
+#define SL_GATT_TAG                    "SL_BLE_GATT"
+#define SL_GATT_PREFERRED_MTU          247U
+#define SL_GATT_NO_CHUNK_MTU           185U
+#define SL_GATT_CHUNK_PACING_MS        20U
+#define SL_GATT_IDLE_TIMEOUT_US        15000000ULL
+#define SL_GATT_DEFERRED_DISC_US       200000ULL
+#define SL_GATT_ADV_SETUP_DURATION_MS  120000
 #define SL_GATT_ADV_NORMAL_DURATION_MS 30000
+#define SL_GATT_ADV_SETUP_ITVL         160U /* 160 * 0.625ms = 100ms */
+#define SL_GATT_ADV_NORMAL_ITVL        80U  /* 80 * 0.625ms = 50ms */
+#define SL_GATT_CONN_ITVL_MIN          12U  /* 15ms */
+#define SL_GATT_CONN_ITVL_MAX          24U  /* 30ms */
+#define SL_GATT_CONN_SUP_TIMEOUT       400U /* 4000ms */
+#define SL_GATT_PASSKEY_MOD            1000000U
+#define SL_GATT_PASSKEY_LIMIT          4294000000U
+#define SL_GATT_DEFAULT_NAME           "SLOCK-0000"
+#define SL_GATT_NAME_MAX_LEN           32U
 
-/** @brief Setup advertising interval in 0.625ms units (160 * 0.625ms = 100ms). */
-#define SL_GATT_ADV_SETUP_ITVL 160U
-
-/** @brief Normal advertising interval in 0.625ms units (80 * 0.625ms = 50ms). */
-#define SL_GATT_ADV_NORMAL_ITVL 80U
-
-/** @brief Preferred BLE connection interval minimum (12 * 1.25ms = 15ms). */
-#define SL_GATT_CONN_ITVL_MIN 12U
-
-/** @brief Preferred BLE connection interval maximum (24 * 1.25ms = 30ms). */
-#define SL_GATT_CONN_ITVL_MAX 24U
-
-/** @brief Preferred BLE supervision timeout (400 * 10ms = 4000ms). */
-#define SL_GATT_CONN_SUP_TIMEOUT 400U
-
-/** @brief Decimal modulus for 6-digit OLED pairing Passkey `[0..999999]`. */
-#define SL_GATT_PASSKEY_MOD 1000000U
-
-/** @brief Rejection-sampling ceiling (`floor(2^32 / 10^6) * 10^6`) to avoid modulo bias. */
-#define SL_GATT_PASSKEY_LIMIT 4294000000U
-
-/** @brief Fallback local GAP name when caller omits `device_name`. */
-#define SL_GATT_DEFAULT_NAME "SLOCK-0000"
-
-/** @brief Maximum static local GAP name buffer length including NUL. */
-#define SL_GATT_NAME_MAX_LEN 32U
-
-/**
- * @brief SmartLock Control Primary Service UUID: `7A100001-4E2B-4C8F-9A3D-8F1C2B3D4E5F`.
- * @note Stored in NimBLE little-endian 128-bit UUID byte order.
- */
+/* SmartLock Control Service & Characteristics (NimBLE little-endian 128-bit UUIDs) */
 static const ble_uuid128_t s_svc_uuid = BLE_UUID128_INIT(
     0x5FU, 0x4EU, 0x3DU, 0x2BU, 0x1CU, 0x8FU, 0x3DU, 0x9AU,
     0x8FU, 0x4CU, 0x2BU, 0x4EU, 0x01U, 0x00U, 0x10U, 0x7AU
 );
 
-/**
- * @brief RX_CMD Characteristic UUID: `7A100002-4E2B-4C8F-9A3D-8F1C2B3D4E5F`.
- */
 static const ble_uuid128_t s_rx_cmd_uuid = BLE_UUID128_INIT(
     0x5FU, 0x4EU, 0x3DU, 0x2BU, 0x1CU, 0x8FU, 0x3DU, 0x9AU,
     0x8FU, 0x4CU, 0x2BU, 0x4EU, 0x02U, 0x00U, 0x10U, 0x7AU
 );
 
-/**
- * @brief TX_RESP Characteristic UUID: `7A100003-4E2B-4C8F-9A3D-8F1C2B3D4E5F`.
- */
 static const ble_uuid128_t s_tx_resp_uuid = BLE_UUID128_INIT(
     0x5FU, 0x4EU, 0x3DU, 0x2BU, 0x1CU, 0x8FU, 0x3DU, 0x9AU,
     0x8FU, 0x4CU, 0x2BU, 0x4EU, 0x03U, 0x00U, 0x10U, 0x7AU
 );
 
-/**
- * @brief Static state for the ESP32 NimBLE GATT Server and Security Manager wrapper.
- */
 typedef struct {
     sl_ble_gatt_config_t   cfg;
     char                   device_name[SL_GATT_NAME_MAX_LEN];
@@ -136,19 +90,14 @@ static sl_gatt_state_t s_gatt = {
     .unpair_timer              = NULL
 };
 
-/** @brief Static flat RX buffer for GATT characteristic write copies (MISRA static allocation). */
 static uint8_t s_rx_flat_buf[SL_BLE_MAX_FRAME_SIZE];
 
-/* Forward declarations for NimBLE callbacks */
 static int sl_gatt_gap_event(struct ble_gap_event *event, void *arg);
 static int sl_gatt_chr_access(uint16_t conn_handle,
                               uint16_t attr_handle,
                               struct ble_gatt_access_ctxt *ctxt,
                               void *arg);
 
-/**
- * @brief SmartLock Control Service characteristic table (`RX_CMD` and `TX_RESP`).
- */
 static const struct ble_gatt_chr_def s_gatt_chrs[] = {
     {
         .uuid       = &s_rx_cmd_uuid.u,
@@ -177,9 +126,6 @@ static const struct ble_gatt_chr_def s_gatt_chrs[] = {
     }
 };
 
-/**
- * @brief Primary GATT service registry table (`SmartLock Control Service`).
- */
 static const struct ble_gatt_svc_def s_gatt_svcs[] = {
     {
         .type            = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -192,9 +138,7 @@ static const struct ble_gatt_svc_def s_gatt_svcs[] = {
     }
 };
 
-/**
- * @brief Restart the 15-second inactivity disconnect timer on an active connection.
- */
+/* Restart the 15-second inactivity disconnect timer */
 static void sl_gatt_reset_idle_timer(void)
 {
     if (s_gatt.idle_timer != NULL) {
@@ -203,11 +147,7 @@ static void sl_gatt_reset_idle_timer(void)
     }
 }
 
-/**
- * @brief Timer callback triggered after 15s of BLE inactivity to close the link.
- *
- * @param[in] arg  Unused timer context pointer.
- */
+/* Disconnect on 15s inactivity */
 static void sl_gatt_idle_timer_cb(void *arg)
 {
     (void)arg;
@@ -217,14 +157,7 @@ static void sl_gatt_idle_timer_cb(void *arg)
     }
 }
 
-/**
- * @brief Timer callback triggered ~200 ms after Notify queuing to disconnect cleanly.
- *
- * Used for `CMD_UNPAIR` (`RESP_OK` Notify followed by disconnect + `ble_store_clear()`)
- * and `ERR_RATE_LIMITED` (`RESP_ERR(0x08)` Notify followed by disconnect).
- *
- * @param[in] arg  Unused timer context pointer.
- */
+/* Deferred disconnect ~200 ms after Notify so RESP_OK / RESP_ERR(0x08) flushes first */
 static void sl_gatt_unpair_timer_cb(void *arg)
 {
     (void)arg;
@@ -238,13 +171,7 @@ static void sl_gatt_unpair_timer_cb(void *arg)
     }
 }
 
-/**
- * @brief Generate a uniform 6-digit pairing passkey `[0..999999]` using HW TRNG.
- *
- * @param[out] out_passkey  Generated numeric Passkey.
- *
- * @return `SL_OK` on success; `SL_ERR_CRYPTO_FAIL` on RNG failure.
- */
+/* Generate uniform 6-digit Passkey [0..999999] from HW TRNG */
 static sl_status_t sl_gatt_generate_passkey(uint32_t *out_passkey)
 {
     uint8_t     raw[4]  = { 0U, 0U, 0U, 0U };
@@ -278,13 +205,7 @@ static sl_status_t sl_gatt_generate_passkey(uint32_t *out_passkey)
     return SL_OK;
 }
 
-/**
- * @brief Configure GAP ADV_IND + Scan Response payloads and start advertising.
- *
- * @param[in] mode  Target advertising policy mode (`SETUP` or `NORMAL`).
- *
- * @return `SL_OK` on success; `SL_ERR_CRYPTO_FAIL` if NimBLE rejects fields/start.
- */
+/* Configure ADV_IND + Scan Response and start advertising */
 static sl_status_t sl_gatt_configure_and_start_adv(sl_ble_gatt_adv_mode_t mode)
 {
     struct ble_hs_adv_fields  fields;
@@ -356,11 +277,7 @@ static sl_status_t sl_gatt_configure_and_start_adv(sl_ble_gatt_adv_mode_t mode)
     return SL_OK;
 }
 
-/**
- * @brief Request low-latency BLE connection parameters (15..30 ms, slave latency 0).
- *
- * @param[in] conn_handle  Active GAP connection handle.
- */
+/* Request 15..30 ms connection interval, slave latency 0 */
 static void sl_gatt_request_conn_params(uint16_t conn_handle)
 {
     struct ble_gap_upd_params params;
@@ -374,11 +291,7 @@ static void sl_gatt_request_conn_params(uint16_t conn_handle)
     (void)ble_gap_update_params(conn_handle, &params);
 }
 
-/**
- * @brief Handle `BLE_GAP_EVENT_PASSKEY_ACTION` under strict Setup vs Normal policy.
- *
- * @param[in] event  NimBLE passkey action GAP event.
- */
+/* Inject Passkey display only when lock is in physical Setup Mode */
 static void sl_gatt_handle_passkey_action(const struct ble_gap_event *event)
 {
     struct ble_sm_io pkey;
@@ -417,14 +330,7 @@ static void sl_gatt_handle_passkey_action(const struct ble_gap_event *event)
     }
 }
 
-/**
- * @brief NimBLE GAP & Security Manager event handler.
- *
- * @param[in] event  GAP event payload provided by NimBLE host.
- * @param[in] arg    Unused callback argument.
- *
- * @return 0 on handled events, or repeat-pairing policy constant.
- */
+/* NimBLE GAP & Security Manager event handler */
 static int sl_gatt_gap_event(struct ble_gap_event *event, void *arg)
 {
     struct ble_gap_conn_desc desc;
@@ -516,16 +422,7 @@ static int sl_gatt_gap_event(struct ble_gap_event *event, void *arg)
     return 0;
 }
 
-/**
- * @brief GATT Characteristic access callback enforcing `ENC_MITM` and routing `RX_CMD`.
- *
- * @param[in] conn_handle  Active GAP connection handle.
- * @param[in] attr_handle  Accessed GATT attribute handle.
- * @param[in] ctxt         NimBLE GATT access context.
- * @param[in] arg          Unused callback argument.
- *
- * @return `0` on success, or BLE ATT error code on invalid/unauthenticated access.
- */
+/* GATT RX_CMD write callback enforcing ENC_MITM */
 static int sl_gatt_chr_access(uint16_t conn_handle,
                               uint16_t attr_handle,
                               struct ble_gatt_access_ctxt *ctxt,
@@ -581,20 +478,12 @@ static int sl_gatt_chr_access(uint16_t conn_handle,
     return 0;
 }
 
-/**
- * @brief NimBLE host reset callback invoked on severe controller/host desync.
- *
- * @param[in] reason  NimBLE reset status code.
- */
 static void sl_gatt_on_reset(int reason)
 {
     s_gatt.host_synced = false;
     ESP_LOGE(SL_GATT_TAG, "NimBLE host reset: reason=%d", reason);
 }
 
-/**
- * @brief NimBLE host sync callback invoked when BLE controller & host synchronize.
- */
 static void sl_gatt_on_sync(void)
 {
     int rc = 0;
@@ -617,11 +506,6 @@ static void sl_gatt_on_sync(void)
     }
 }
 
-/**
- * @brief Dedicated FreeRTOS task executing the NimBLE host event loop.
- *
- * @param[in] param  Unused FreeRTOS task argument.
- */
 static void sl_gatt_host_task(void *param)
 {
     (void)param;

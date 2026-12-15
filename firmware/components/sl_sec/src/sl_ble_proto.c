@@ -14,75 +14,38 @@
 #include "sl_crypto.h"
 #include <string.h>
 
-/** @brief Fixed 4-byte BLE common header size (`Ver | Opcode | Flags | PayloadLen`). */
-#define SL_BLE_HDR_SIZE (4U)
-
-/** @brief Encrypt-then-MAC framing overhead (`Header 4B + IV 16B + Tag 16B`). */
-#define SL_BLE_ETM_OVERHEAD (36U)
-
-/** @brief ATT Notification overhead (`Opcode 1B + Handle 2B`). */
-#define SL_BLE_ATT_OVERHEAD (3U)
-
-/** @brief 2-byte Fallback Chunking subheader (`ChunkIdx 1B + TotalChunks 1B`). */
-#define SL_BLE_CHUNK_SUBHDR_SIZE (2U)
-
-/** @brief ATT MTU threshold at or above which single-packet Notify is used without chunking. */
-#define SL_BLE_MTU_NO_CHUNK (185U)
-
-/** @brief Payload byte size of `RESP_PROVISION_SEED (0x81)`. */
-#define SL_BLE_PROV_SEED_PAY_SIZE (52U)
-
-/** @brief Payload byte size of `RESP_NONCE (0x90)`. */
+#define SL_BLE_HDR_SIZE            (4U)
+#define SL_BLE_ETM_OVERHEAD        (36U) /* Header 4B + IV 16B + Tag 16B */
+#define SL_BLE_ATT_OVERHEAD        (3U)
+#define SL_BLE_CHUNK_SUBHDR_SIZE   (2U)
+#define SL_BLE_MTU_NO_CHUNK        (185U)
+#define SL_BLE_PROV_SEED_PAY_SIZE  (52U)
 #define SL_BLE_RESP_NONCE_PAY_SIZE (26U)
+#define SL_BLE_RESP_OK_PAY_SIZE    (8U)
+#define SL_BLE_RESP_ERR_PAY_SIZE   (2U)
+#define SL_BLE_LOGS_PAGE_HDR_SIZE  (6U)
+#define SL_LOG_BODY_SIZE           (12U)
+#define SL_TZ_OFFSET_MIN           (-720)
+#define SL_TZ_OFFSET_MAX           (840)
+#define SL_BLE_MAX_AUTH_FAILS      (3U)
 
-/** @brief Payload byte size of `RESP_OK (0x80)`. */
-#define SL_BLE_RESP_OK_PAY_SIZE (8U)
-
-/** @brief Payload byte size of `RESP_ERR (0xFF)`. */
-#define SL_BLE_RESP_ERR_PAY_SIZE (2U)
-
-/** @brief Header size prepended inside `RESP_LOGS_PAGE (0xA2)` plaintext payload. */
-#define SL_BLE_LOGS_PAGE_HDR_SIZE (6U)
-
-/** @brief Serialized Audit Log body byte size before the 8-byte `chain_hash`. */
-#define SL_LOG_BODY_SIZE (12U)
-
-/** @brief Minimum and maximum UTC timezone offsets (minutes) accepted by `CMD_SYNC_TIME`. */
-#define SL_TZ_OFFSET_MIN (-720)
-#define SL_TZ_OFFSET_MAX (840)
-
-/** @brief Consecutive auth failure threshold triggering `SL_BLE_ERR_RATE_LIMITED`. */
-#define SL_BLE_MAX_AUTH_FAILS (3U)
-
-/**
- * @brief Read a 16-bit unsigned integer from Little-Endian bytes.
- */
 static uint16_t read_le16(const uint8_t buf[2])
 {
     return (uint16_t)(((uint32_t)buf[1] << 8U) | (uint32_t)buf[0]);
 }
 
-/**
- * @brief Read a 32-bit unsigned integer from Little-Endian bytes.
- */
 static uint32_t read_le32(const uint8_t buf[4])
 {
     return (((uint32_t)buf[3] << 24U) | ((uint32_t)buf[2] << 16U) |
             ((uint32_t)buf[1] << 8U) | (uint32_t)buf[0]);
 }
 
-/**
- * @brief Write a 16-bit unsigned integer into Little-Endian bytes.
- */
 static void store_le16(uint16_t val, uint8_t out_buf[2])
 {
     out_buf[0] = (uint8_t)((uint32_t)val & 0xFFU);
     out_buf[1] = (uint8_t)(((uint32_t)val >> 8U) & 0xFFU);
 }
 
-/**
- * @brief Write a 32-bit unsigned integer into Little-Endian bytes.
- */
 static void store_le32(uint32_t val, uint8_t out_buf[4])
 {
     out_buf[0] = (uint8_t)(val & 0xFFU);
@@ -91,9 +54,6 @@ static void store_le32(uint32_t val, uint8_t out_buf[4])
     out_buf[3] = (uint8_t)((val >> 24U) & 0xFFU);
 }
 
-/**
- * @brief Validate that a buffer of fixed length contains only ASCII digits `'0'..'9'`.
- */
 static bool is_ascii_digits(const uint8_t *buf, size_t len)
 {
     bool valid = (buf != NULL) && (len > 0U);
@@ -113,9 +73,6 @@ static bool is_ascii_digits(const uint8_t *buf, size_t len)
     return valid;
 }
 
-/**
- * @brief Reset RX fallback chunk reassembly state and wipe `rx_buf`.
- */
 static void reset_rx_reassembly(sl_ble_ctx_t *ctx)
 {
     ctx->rx_len = 0U;
@@ -125,9 +82,7 @@ static void reset_rx_reassembly(sl_ble_ctx_t *ctx)
     mbedtls_platform_zeroize(ctx->rx_buf, sizeof(ctx->rx_buf));
 }
 
-/**
- * @brief Transmit a complete binary BLE frame over `TX_RESP`, applying 2-byte chunking if needed.
- */
+/* Send full frame over TX_RESP, using 2-byte fallback chunking when MTU < frame_len + 3 */
 static sl_status_t tx_send_frame(const sl_ble_ctx_t *ctx, const uint8_t *frame, size_t frame_len)
 {
     sl_status_t status = SL_OK;
@@ -180,9 +135,6 @@ static sl_status_t tx_send_frame(const sl_ble_ctx_t *ctx, const uint8_t *frame, 
     return status;
 }
 
-/**
- * @brief Send an unencrypted Mode A `RESP_ERR (0xFF)` packet to the mobile client.
- */
 static void send_resp_err(const sl_ble_ctx_t *ctx, uint8_t ref_opcode, sl_ble_err_t err_code)
 {
     uint8_t frame[SL_BLE_HDR_SIZE + SL_BLE_RESP_ERR_PAY_SIZE];
@@ -197,9 +149,7 @@ static void send_resp_err(const sl_ble_ctx_t *ctx, uint8_t ref_opcode, sl_ble_er
     (void)tx_send_frame(ctx, frame, sizeof(frame));
 }
 
-/**
- * @brief Encrypt and send a Mode B response frame (`RESP_OK` or `RESP_LOGS_PAGE`).
- */
+/* Encrypt and transmit a Mode B response frame (RESP_OK / RESP_LOGS_PAGE) */
 static sl_status_t send_encrypted_response(const sl_ble_ctx_t *ctx,
                                            const sl_keyset_t *keys,
                                            const uint8_t nonce[SL_NONCE_SIZE],
@@ -241,9 +191,6 @@ static sl_status_t send_encrypted_response(const sl_ble_ctx_t *ctx,
     return status;
 }
 
-/**
- * @brief Encrypt and send an 8-byte `RESP_OK (0x80)` frame acknowledging `ref_opcode`.
- */
 static sl_status_t send_resp_ok(const sl_ble_ctx_t *ctx,
                                 const sl_keyset_t *keys,
                                 const uint8_t nonce[SL_NONCE_SIZE],
@@ -264,9 +211,7 @@ static sl_status_t send_resp_ok(const sl_ble_ctx_t *ctx,
     return status;
 }
 
-/**
- * @brief Handle unencrypted Mode A frames (`CMD_PROVISION_INIT` and `CMD_HELLO` only).
- */
+/* Handle unencrypted Mode A frames (CMD_PROVISION_INIT / CMD_HELLO) */
 static sl_status_t handle_mode_a_frame(sl_ble_ctx_t *ctx,
                                        uint8_t opcode,
                                        uint8_t flags,
@@ -363,9 +308,7 @@ static sl_status_t handle_mode_a_frame(sl_ble_ctx_t *ctx,
     return status;
 }
 
-/**
- * @brief Handle encrypted `CMD_PROVISION_CONFIRM (0x02)` proof-of-possession frame.
- */
+/* Handle encrypted CMD_PROVISION_CONFIRM (0x02) proof-of-possession */
 static sl_status_t handle_provision_confirm(sl_ble_ctx_t *ctx,
                                             const uint8_t *frame,
                                             size_t payload_len)
@@ -449,9 +392,7 @@ static sl_status_t handle_provision_confirm(sl_ble_ctx_t *ctx,
     return status;
 }
 
-/**
- * @brief Dispatch an authenticated Mode B operational command (`0x20..0x30`).
- */
+/* Dispatch authenticated Mode B operational command (0x20..0x30) */
 static sl_status_t dispatch_operational_cmd(sl_ble_ctx_t *ctx,
                                             uint8_t opcode,
                                             const uint8_t local_nonce[SL_NONCE_SIZE],
@@ -707,9 +648,7 @@ static sl_status_t dispatch_operational_cmd(sl_ble_ctx_t *ctx,
     return status;
 }
 
-/**
- * @brief Validate, authenticate (EtM), and process a complete BLE v1.0 wire frame.
- */
+/* Validate framing, verify EtM with single-use Nonce, and dispatch opcode */
 static sl_status_t process_complete_frame(sl_ble_ctx_t *ctx,
                                           const uint8_t *frame,
                                           size_t frame_len)
