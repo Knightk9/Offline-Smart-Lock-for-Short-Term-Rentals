@@ -313,6 +313,8 @@ class _HomeState extends State<_Home> {
                   clock: widget.clock,
                   needsPairing: _simulation && !DemoMode.enabled,
                   onOpenPairing: () => setState(() => _tab = 2),
+                  transport: _transport,
+                  keys: _keys,
                 ),
                 LogScreen(
                   transport: _transport,

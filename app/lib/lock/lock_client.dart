@@ -140,6 +140,26 @@ final class LockClient {
     ),
   );
 
+  /// `CMD_BLACKLIST_PIN (0x24)` payload (SPEC §3.3, vector_04):
+  /// `pin_hash[8B] || expire_hour_utc u32LE` (12 bytes).
+  static Uint8List blacklistPinPayload(List<int> pinHash8, int expireHourUtc) {
+    if (pinHash8.length != 8) {
+      throw ArgumentError.value(pinHash8.length, 'pinHash8', 'must be 8 bytes');
+    }
+    RangeError.checkValueInInterval(expireHourUtc, 0, 0xFFFFFFFF, 'expireHour');
+    return Uint8List(12)
+      ..setAll(0, pinHash8)
+      ..buffer.asByteData().setUint32(8, expireHourUtc, Endian.little);
+  }
+
+  /// Revokes a guest PIN: the lock adds [pinHash8] to Blacklist B (at most
+  /// 32 entries; a full list is refused with `ERR_STORAGE_FAIL`).
+  Future<LockStatus> blacklistPin(List<int> pinHash8, int expireHourUtc) =>
+      sendForOk(
+        BleOpcode.cmdBlacklistPin,
+        blacklistPinPayload(pinHash8, expireHourUtc),
+      );
+
   /// [send] for commands answered by `RESP_OK` acknowledging [opcode].
   Future<LockStatus> sendForOk(int opcode, List<int> plaintext) async {
     final reply = await send(opcode, plaintext);
