@@ -24,11 +24,15 @@ void _withoutDemo() {
   tearDown(() => DemoMode.enabled = true);
 }
 
-Future<void> _openLogs(WidgetTester tester) async {
+void _tallView(WidgetTester tester) {
   tester.view.physicalSize = const Size(400, 2600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _openLogs(WidgetTester tester) async {
+  _tallView(tester);
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -65,6 +69,24 @@ void main() {
       for (final label in _demoButtons) {
         expect(find.text(label), findsOneWidget, reason: label);
       }
+    });
+
+    testWidgets('unpaired: Tạo PIN still makes demo-seed PINs', (tester) async {
+      _tallView(tester);
+      await tester.pumpWidget(
+        OwnerApp(
+          transport: MockLockTransport(),
+          pinEngine: OfflinePinEngine(kPin: _kPin),
+          deviceId: MockLockTransport.demoDeviceId,
+          guestBook: GuestBook(kPin: _kPin, storage: MemoryGuestStorage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Cần ghép đôi với khóa trước'), findsNothing);
+      await tester.enterText(find.byKey(const ValueKey('guest-name')), 'An');
+      await tester.tap(find.byKey(const ValueKey('generate-pin')));
+      await tester.pumpAndSettle();
+      expect(find.text('Chưa tạo PIN'), findsNothing);
     });
 
     test('unpaired app runs on the mock lock', () async {
@@ -143,6 +165,48 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Cần ghép đôi với khóa trước'), findsNothing);
       expect(find.text('Không tải được nhật ký.'), findsOneWidget);
+    });
+
+    testWidgets('unpaired: Tạo PIN asks to pair first, its button is '
+        'disabled and no PIN is made from the demo seed', (tester) async {
+      _tallView(tester);
+      final book = GuestBook(kPin: _kPin, storage: MemoryGuestStorage());
+      await tester.pumpWidget(
+        OwnerApp(
+          transport: const BleUnavailableTransport(),
+          pinEngine: OfflinePinEngine(kPin: _kPin),
+          deviceId: MockLockTransport.demoDeviceId,
+          guestBook: book,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Cần ghép đôi với khóa trước'), findsOneWidget);
+      final button = find.byKey(const ValueKey('generate-pin'));
+      expect(tester.widget<ButtonStyleButton>(button).onPressed, isNull);
+
+      await tester.enterText(find.byKey(const ValueKey('guest-name')), 'An');
+      await tester.tap(button, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.text('Chưa tạo PIN'), findsOneWidget);
+      expect(book.pins, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('pin-open-pairing')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        2,
+      );
+    });
+
+    testWidgets('paired: Tạo PIN works as usual', (tester) async {
+      _tallView(tester);
+      await tester.pumpWidget(app(simulation: false));
+      await tester.pumpAndSettle();
+      expect(find.text('Cần ghép đôi với khóa trước'), findsNothing);
+      await tester.enterText(find.byKey(const ValueKey('guest-name')), 'An');
+      await tester.tap(find.byKey(const ValueKey('generate-pin')));
+      await tester.pumpAndSettle();
+      expect(find.text('Chưa tạo PIN'), findsNothing);
     });
 
     testWidgets('the app bar says "Chưa ghép đôi", not "Chế độ demo"', (

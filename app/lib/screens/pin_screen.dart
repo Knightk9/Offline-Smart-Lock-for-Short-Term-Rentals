@@ -12,7 +12,16 @@ class PinScreen extends StatefulWidget {
     required this.deviceId,
     required this.guestBook,
     this.clock = DateTime.now,
+    this.needsPairing = false,
+    this.onOpenPairing,
   });
+
+  /// No lock paired and no mock lock (default build): the only seed is the
+  /// demo one, so no PIN is made until a lock is paired.
+  final bool needsPairing;
+
+  /// Opens the Ghép đôi tab.
+  final VoidCallback? onOpenPairing;
 
   final OfflinePinEngine engine;
   final int deviceId;
@@ -44,7 +53,9 @@ class _PinScreenState extends State<PinScreen> {
   @override
   void didUpdateWidget(PinScreen old) {
     super.didUpdateWidget(old);
-    if (old.engine != widget.engine || old.deviceId != widget.deviceId) {
+    if (old.engine != widget.engine ||
+        old.deviceId != widget.deviceId ||
+        old.needsPairing != widget.needsPairing) {
       _pin = null;
       _issuedTo = null;
     }
@@ -68,6 +79,7 @@ class _PinScreenState extends State<PinScreen> {
   /// Generates the PIN and records who it was given to, so the log can name
   /// the guest from `pin_short_id` later.
   Future<void> _generate() async {
+    if (widget.needsPairing) return;
     final name = _name.text.trim();
     if (name.isEmpty) {
       setState(() => _nameError = 'Nhập tên khách trước khi tạo PIN');
@@ -343,9 +355,14 @@ class _PinScreenState extends State<PinScreen> {
             ),
           ),
         ),
+        if (widget.needsPairing) ...[
+          const SizedBox(height: 16),
+          _NeedsPairingNotice(onOpen: widget.onOpenPairing),
+        ],
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: _generate,
+          key: const ValueKey('generate-pin'),
+          onPressed: widget.needsPairing ? null : _generate,
           icon: const Icon(Icons.password_rounded),
           label: const Text('Tạo PIN'),
         ),
@@ -406,5 +423,54 @@ class _PinScreenState extends State<PinScreen> {
         : 'GMT$sign${abs.inHours}:${two(abs.inMinutes % 60)}';
     return '${two(t.day)}/${two(t.month)}/${t.year} '
         '${two(t.hour)}:${two(t.minute)} ($zone)';
+  }
+}
+
+/// Shown above the disabled "Tạo PIN" button while no lock is paired.
+class _NeedsPairingNotice extends StatelessWidget {
+  const _NeedsPairingNotice({required this.onOpen});
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      key: const ValueKey('pin-needs-pairing'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(Icons.link_rounded, color: colors.primary),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Cần ghép đôi với khóa trước',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    'Mã PIN được tạo từ khóa bí mật của khóa đã ghép đôi.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (onOpen != null)
+              TextButton(
+                key: const ValueKey('pin-open-pairing'),
+                onPressed: onOpen,
+                child: const Text('Ghép đôi'),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

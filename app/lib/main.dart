@@ -311,6 +311,8 @@ class _HomeState extends State<_Home> {
                   deviceId: _deviceId,
                   guestBook: _guestBook,
                   clock: widget.clock,
+                  needsPairing: _simulation && !DemoMode.enabled,
+                  onOpenPairing: () => setState(() => _tab = 2),
                 ),
                 LogScreen(
                   transport: _transport,
