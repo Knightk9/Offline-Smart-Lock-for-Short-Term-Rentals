@@ -18,36 +18,16 @@
 #include "sl_crypto.h"
 #include <string.h>
 
-/** @brief Fixed 6-round balanced alternating 30-bit Feistel round count. */
-#define SL_FEISTEL_ROUNDS (6U)
-
-/** @brief 15-bit half-block mask for 30-bit Feistel state (`0x7FFF`). */
-#define SL_FEISTEL_HALF_MASK (0x7FFFU)
-
-/** @brief Bit width of one half of the 30-bit Feistel state. */
-#define SL_FEISTEL_HALF_BITS (15U)
-
-/** @brief Uniform decimal space upper bound (`10^9`) for Cycle-Walking. */
-#define SL_PIN_DOMAIN_LIMIT (1000000000U)
-
-/** @brief 17-bit AuthTag bitmask (`0x1FFFF`). */
-#define SL_AUTH_TAG_MASK (0x1FFFFU)
-
-/** @brief Maximum allowed Duration PIN lifetime in hours (28 days). */
-#define SL_DURATION_MAX_HOURS (672U)
-
-/** @brief Number of hours in the Offline Time-PIN activation window. */
-#define SL_ACTIVATION_WINDOW_HOURS (24U)
-
-/** @brief Minute threshold (`>= 58`) enabling the `delta = -1` forward skew check. */
+#define SL_FEISTEL_ROUNDS              (6U)
+#define SL_FEISTEL_HALF_MASK           (0x7FFFU)
+#define SL_FEISTEL_HALF_BITS           (15U)
+#define SL_PIN_DOMAIN_LIMIT            (1000000000U)
+#define SL_AUTH_TAG_MASK               (0x1FFFFU)
+#define SL_DURATION_MAX_HOURS          (672U)
+#define SL_ACTIVATION_WINDOW_HOURS     (24U)
 #define SL_CLOCK_SKEW_MINUTE_THRESHOLD (58U)
 
-/**
- * @brief Serialize an unsigned 32-bit integer into 4 bytes in Big-Endian order.
- *
- * @param[in]  val      32-bit unsigned integer value.
- * @param[out] out_buf  4-byte destination buffer.
- */
+/* Serialize uint32 in Big-Endian */
 static void store_be32(uint32_t val, uint8_t out_buf[4])
 {
     out_buf[0] = (uint8_t)((val >> 24U) & 0xFFU);
@@ -56,27 +36,14 @@ static void store_be32(uint32_t val, uint8_t out_buf[4])
     out_buf[3] = (uint8_t)(val & 0xFFU);
 }
 
-/**
- * @brief Serialize an unsigned 16-bit integer into 2 bytes in Big-Endian order.
- *
- * @param[in]  val      16-bit unsigned integer value.
- * @param[out] out_buf  2-byte destination buffer.
- */
+/* Serialize uint16 in Big-Endian */
 static void store_be16(uint16_t val, uint8_t out_buf[2])
 {
     out_buf[0] = (uint8_t)(((uint32_t)val >> 8U) & 0xFFU);
     out_buf[1] = (uint8_t)((uint32_t)val & 0xFFU);
 }
 
-/**
- * @brief Parse and validate a fixed-length ASCII decimal PIN string (`'0'..'9'`).
- *
- * @param[in]  digits   Character buffer of length `len`.
- * @param[in]  len      Exact expected digit count (`SL_PIN_DIGITS_LEN` or `SL_MASTER_PIN_LEN`).
- * @param[out] out_val  Optional pointer receiving parsed unsigned integer value (may be NULL).
- *
- * @return `SL_OK` if all characters are ASCII digits `'0'..'9'`; `SL_ERR_INVALID_ARG` otherwise.
- */
+/* Parse and validate fixed-length ASCII decimal digits '0'..'9' */
 static sl_status_t parse_ascii_digits(const char *digits, size_t len, uint32_t *out_val)
 {
     sl_status_t status = SL_OK;
@@ -110,15 +77,7 @@ static sl_status_t parse_ascii_digits(const char *digits, size_t len, uint32_t *
     return status;
 }
 
-/**
- * @brief Compute 8-byte non-reversible storage hash `SHA-256(K_PIN || uint32_BE(C))[0..7]`.
- *
- * @param[in]  k_pin     32-byte root PIN key.
- * @param[in]  pin_val   Numeric 9-digit PIN value `C` in `[0, 999999999]`.
- * @param[out] out_hash  8-byte destination buffer receiving `PinHash_8B`.
- *
- * @return `SL_OK` on success; `SL_ERR_CRYPTO_FAIL` on SHA-256 error.
- */
+/* Compute 8-byte non-reversible storage hash SHA-256(K_PIN || uint32_BE(C))[0..7] */
 static sl_status_t compute_pin_hash_8b(const uint8_t k_pin[SL_KEY_SIZE_32B],
                                        uint32_t pin_val,
                                        uint8_t out_hash[SL_PIN_HASH_SIZE])
@@ -145,16 +104,7 @@ static sl_status_t compute_pin_hash_8b(const uint8_t k_pin[SL_KEY_SIZE_32B],
     return status;
 }
 
-/**
- * @brief Derive per-StartHour Feistel tweak key `K_T = HMAC-SHA256(K_PIN, "PIN_TWEAK" || BE32(dev) || BE32(T))`.
- *
- * @param[in]  k_pin           32-byte root PIN key.
- * @param[in]  device_id       32-bit lock device identifier.
- * @param[in]  start_hour_utc  Candidate start hour `T`.
- * @param[out] out_kt          32-byte output buffer receiving `K_T`.
- *
- * @return `SL_OK` on success; error status from `sl_crypto_hmac_sha256()` otherwise.
- */
+/* Derive per-StartHour tweak key K_T = HMAC-SHA256(K_PIN, "PIN_TWEAK" || BE32(dev) || BE32(T)) */
 static sl_status_t derive_pin_session_key(const uint8_t k_pin[SL_KEY_SIZE_32B],
                                           uint32_t device_id,
                                           uint32_t start_hour_utc,
@@ -174,16 +124,7 @@ static sl_status_t derive_pin_session_key(const uint8_t k_pin[SL_KEY_SIZE_32B],
     return status;
 }
 
-/**
- * @brief Compute expected 17-bit AuthTag `((H_auth[0] << 16) | (H_auth[1] << 8) | H_auth[2]) & 0x1FFFFU`.
- *
- * @param[in]  k_t             32-byte per-hour tweak key.
- * @param[in]  duration_hours  10-bit duration hours (`1..672` or `0`).
- * @param[in]  pin_type        2-bit policy type (`0, 1, 2`).
- * @param[out] out_tag         Pointer receiving 17-bit AuthTag integer.
- *
- * @return `SL_OK` on success; error status on HMAC failure.
- */
+/* Compute 17-bit AuthTag = ((H_auth[0] << 16) | (H_auth[1] << 8) | H_auth[2]) & 0x1FFFFU */
 static sl_status_t compute_pin_auth_tag(const uint8_t k_t[SL_KEY_SIZE_32B],
                                         uint16_t duration_hours,
                                         uint8_t pin_type,
@@ -212,16 +153,7 @@ static sl_status_t compute_pin_auth_tag(const uint8_t k_t[SL_KEY_SIZE_32B],
     return status;
 }
 
-/**
- * @brief Evaluate the 15-bit Feistel round function `F(K_T, i, half_val)`.
- *
- * @param[in]  k_t        32-byte per-hour tweak key.
- * @param[in]  round_idx  Round index (`0..5`).
- * @param[in]  half_val   15-bit active branch input.
- * @param[out] out_mask   Pointer receiving 15-bit pseudorandom mask.
- *
- * @return `SL_OK` on success; error status on HMAC failure.
- */
+/* Evaluate 15-bit Feistel round mask F(K_T, i, half_val) */
 static sl_status_t feistel_round_mask(const uint8_t k_t[SL_KEY_SIZE_32B],
                                       uint8_t round_idx,
                                       uint16_t half_val,
@@ -247,15 +179,7 @@ static sl_status_t feistel_round_mask(const uint8_t k_t[SL_KEY_SIZE_32B],
     return status;
 }
 
-/**
- * @brief Execute one inverse 6-round balanced alternating 30-bit Feistel pass (`i = 5 -> 0`).
- *
- * @param[in]  k_t      32-byte per-hour tweak key.
- * @param[in]  y30      30-bit ciphertext integer.
- * @param[out] out_x30  Pointer receiving recovered 30-bit block.
- *
- * @return `SL_OK` on success; error status if a round HMAC call fails.
- */
+/* One inverse 6-round balanced alternating 30-bit Feistel pass (i = 5 -> 0) */
 static sl_status_t feistel_30bit_decrypt_block(const uint8_t k_t[SL_KEY_SIZE_32B],
                                                uint32_t y30,
                                                uint32_t *out_x30)
@@ -296,14 +220,7 @@ static sl_status_t feistel_30bit_decrypt_block(const uint8_t k_t[SL_KEY_SIZE_32B
     return status;
 }
 
-/**
- * @brief Check whether decrypted `(duration_hours, pin_type)` satisfies frozen policy bounds.
- *
- * @param[in] duration_hours  Decoded 10-bit duration value.
- * @param[in] pin_type        Decoded 2-bit policy type.
- *
- * @return `true` if policy combination is valid, `false` otherwise.
- */
+/* Verify decrypted (duration_hours, pin_type) domain constraints */
 static bool is_valid_decoded_policy(uint16_t duration_hours, uint8_t pin_type)
 {
     bool valid = false;
@@ -325,20 +242,7 @@ static bool is_valid_decoded_policy(uint16_t duration_hours, uint8_t pin_type)
     return valid;
 }
 
-/**
- * @brief Attempt inverse Cycle-Walking decryption and 3-condition validation at one candidate `T`.
- *
- * @param[in]  ctx               Initialized `sl_pin_ctx_t` context.
- * @param[in]  pin_val           Numeric 9-digit PIN entered by the user.
- * @param[in]  candidate_t_hour  Candidate `StartHour_UTC` (`T`).
- * @param[in]  now_hour_utc      Current UTC hour (`floor(now_utc_sec / 3600)`).
- * @param[out] out_type          Resolved `sl_pin_type_t` on match or expiry.
- * @param[out] out_end_hour      Computed `end_hour_utc` (or `0xFFFFFFFFU` for Permanent).
- *
- * @return `SL_OK` if all 3 checks pass (`delta < d`);
- *         `SL_ERR_PIN_EXPIRED` if AuthTag & domain pass for Duration but `now_hour_utc >= T + d`;
- *         `SL_ERR_AUTH_FAIL` or `SL_ERR_CRYPTO_FAIL` otherwise.
- */
+/* Inverse Cycle-Walking decryption and 3-condition check (AuthTag, bounds, delta < d) at hour T */
 static sl_status_t try_decode_at_hour(const sl_pin_ctx_t *ctx,
                                       uint32_t pin_val,
                                       uint32_t candidate_t_hour,
@@ -436,15 +340,7 @@ static sl_status_t try_decode_at_hour(const sl_pin_ctx_t *ctx,
     return status;
 }
 
-/**
- * @brief Evaluate active progressive lockout state before checking any PIN.
- *
- * @param[in,out] ctx          Initialized `sl_pin_ctx_t` context.
- * @param[in]     now_utc_sec  Current Unix UTC time in seconds.
- * @param[out]    out_result   Optional verification outcome buffer.
- *
- * @return `SL_ERR_LOCKED_OUT` if currently within active lockout period; `SL_OK` otherwise.
- */
+/* Return SL_ERR_LOCKED_OUT if still within active progressive lockout window */
 static sl_status_t check_active_lockout(sl_pin_ctx_t *ctx,
                                         uint32_t now_utc_sec,
                                         sl_pin_verify_result_t *out_result)
@@ -472,15 +368,7 @@ static sl_status_t check_active_lockout(sl_pin_ctx_t *ctx,
     return status;
 }
 
-/**
- * @brief Increment consecutive failure counter and trigger progressive 60s -> 300s lockout.
- *
- * @param[in,out] ctx          Initialized `sl_pin_ctx_t` context.
- * @param[in]     now_utc_sec  Current Unix UTC time in seconds.
- * @param[out]    out_result   Optional result buffer updated with `lockout_remaining_sec`.
- *
- * @return `true` if lockout was just triggered (`SL_ERR_LOCKED_OUT`), `false` otherwise.
- */
+/* Increment failure counter and arm 60s -> 300s progressive lockout on threshold */
 static bool record_failed_attempt(sl_pin_ctx_t *ctx,
                                   uint32_t now_utc_sec,
                                   sl_pin_verify_result_t *out_result)
@@ -505,14 +393,7 @@ static bool record_failed_attempt(sl_pin_ctx_t *ctx,
     return triggered;
 }
 
-/**
- * @brief Evaluate combined DS3231 RTC trustworthiness (caller flag, persisted trust, monotonic & 365d checks).
- *
- * @param[in]  ctx                Initialized `sl_pin_ctx_t` context.
- * @param[in]  now_utc_sec        Current Unix UTC timestamp from DS3231.
- * @param[in]  caller_rtc_trusted Trust flag supplied by caller/HAL (`false` on OSF/I2C fault).
- * @param[out] out_trusted        Effective trust decision.
- */
+/* Combine caller RTC status, persisted trust flag, rollback & >365-day jump checks */
 static void evaluate_rtc_trust(const sl_pin_ctx_t *ctx,
                                uint32_t now_utc_sec,
                                bool caller_rtc_trusted,
@@ -575,9 +456,7 @@ static void evaluate_rtc_trust(const sl_pin_ctx_t *ctx,
     *out_trusted = trusted;
 }
 
-/**
- * @brief Run Phase 2 24-hour backward trial decryption and persist newly activated credentials.
- */
+/* Run Phase 2 24h window trial decryption and persist newly activated credentials */
 static sl_status_t verify_offline_pin_phase2(sl_pin_ctx_t *ctx,
                                              uint32_t pin_val,
                                              const uint8_t pin_hash[SL_PIN_HASH_SIZE],
