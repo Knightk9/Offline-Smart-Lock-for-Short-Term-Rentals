@@ -4,6 +4,7 @@ idf_component_register(
         "src/sl_storage_nvs.c"
         "src/sl_offline_pin.c"
         "src/sl_ble_proto.c"
+        "src/sl_ble_gatt.c"
     INCLUDE_DIRS "include"
-    REQUIRES mbedtls nvs_flash bt esp_hw_support esp_common
+    REQUIRES mbedtls nvs_flash bt esp_hw_support esp_common esp_timer
 )
