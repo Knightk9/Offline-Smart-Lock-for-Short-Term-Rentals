@@ -1,0 +1,70 @@
+menu "SmartLock Demo & Hardware Configuration"
+
+    config SL_SELFTEST_MODE
+        bool "Enable Stage 1 Hardware Selftest Mode"
+        default n
+        help
+            Runs interactive hardware bring-up test for OLED, DS3231 RTC,
+            TTP229 keypad, TB6612FNG + N20 motor, buzzer, LEDs, door sensor,
+            setup button, and ADC1 battery monitor instead of the main FSM.
+
+    config SL_DEMO_MODE
+        bool "Enable Demo Auto-Provision & RTC Fallback"
+        default y
+        help
+            DEMO ONLY (disable before production):
+            1) On unprovisioned boot, seeds NVS with Vector-01 Master_Seed,
+               device_id=0xA1B2C3D4, and default Master PIN "123456".
+            2) If DS3231 reports OSF=1 (or < 2026-01-01), sets DS3231 to
+               build UTC epoch automatically so 9-digit Offline PINs work
+               immediately without a Flutter App sync.
+
+    config SL_ENABLE_DEEP_SLEEP
+        bool "Enable ESP32 Hardware Deep-Sleep on Idle"
+        default n
+        help
+            Keep disabled (n) during demo/debugging so UART monitor remains
+            connected. Enable (y) for battery-saving EXT0/EXT1 deep-sleep.
+
+    config SL_TTP229_ACTIVE_LOW
+        bool "TTP229 SDO Active-Low Mode (TP1 jumper installed)"
+        default y
+        help
+            Most 16-key TTP229 modules output Active-Low pulses on SDO when
+            SCL is pulsed LOW. Disable if your module is configured Active-High.
+
+    config SL_TTP229_4X4_PHONE_MAP
+        bool "Use 4x4 Matrix Phone Layout (rows 1..3, 4..6, 7..9, *0#)"
+        default n
+        help
+            Default (n): pad 1..9 -> '1'..'9', pad 10 -> '*', pad 11 -> '0', pad 12 -> '#'.
+            Enable (y): pad 1..3='1'..'3', 5..7='4'..'6', 9..11='7'..'9', 13='*', 14='0', 15='#'.
+
+    config SL_MOTOR_TRAVEL_MS
+        int "Bolt Motor Travel Duration (ms)"
+        range 50 3000
+        default 400
+        help
+            Duration in milliseconds to drive TB6612FNG + N20 motor per unlock/lock stroke.
+
+    config SL_MOTOR_PWM_DUTY
+        int "Bolt Motor PWM Duty (0..255)"
+        range 64 255
+        default 230
+        help
+            8-bit LEDC PWM duty cycle for TB6612FNG PWMA (GPIO 18).
+
+    config SL_MOTOR_INVERT_DIR
+        bool "Invert Bolt Motor Unlock/Lock Direction"
+        default n
+        help
+            Swaps AIN1/AIN2 polarity if your N20 motor spins in reverse on your door model.
+
+    config SL_BUZZER_PASSIVE
+        bool "Use Passive Buzzer (2.7 kHz PWM on GPIO 23)"
+        default n
+        help
+            Default (n): Active 5V buzzer driven HIGH/LOW via C1815 NPN transistor.
+            Enable (y): Passive piezo buzzer driven with 2.7 kHz PWM.
+
+endmenu

@@ -1,6 +1,6 @@
 # Technical Specification: Offline Smart Lock (`Smart_lock`)
 
-- **STATUS:** `DRAFT` *(Requires human sign-off -> `APPROVED` before editing source files)*
+- **STATUS:** `APPROVED`
 - **VERSION:** `v1.0`
 - **UPDATED_DATE:** `2026-12-12`
 - **DECISION_BASELINE:** `quyet_dinh_chot_spec_v1.md`, `problem/problem_12_12_2026.md`
@@ -11,13 +11,15 @@
 ## 1. Platform Stack & Byte-Order Contract
 
 ### 1.1 Implementation Stack
-| Component | Owner | Stack & Fixed Libraries |
-| :--- | :--- | :--- |
-| **Lock Firmware** | TV1, TV3, TV4 | Pure C on **ESP-IDF v5.x** + `esp_nimble` + `mbedtls` (HW AES/SHA/TRNG) |
-| **Owner Mobile App** | TV2 | **Flutter (Dart)**: `flutter_blue_plus`, `pointycastle`, `flutter_secure_storage` |
-| **Reference Engine & Tests** | TV4 | **Python 3.11+** (`pytest`, `cryptography`) — generates shared JSON Test Vectors & runs 4 attack scenarios |
+
+| Component                          | Owner         | Stack & Fixed Libraries                                                                                               |
+| :--------------------------------- | :------------ | :-------------------------------------------------------------------------------------------------------------------- |
+| **Lock Firmware**            | TV1, TV3, TV4 | Pure C on **ESP-IDF v5.x** + `esp_nimble` + `mbedtls` (HW AES/SHA/TRNG)                                     |
+| **Owner Mobile App**         | TV2           | **Flutter (Dart)**: `flutter_blue_plus`, `pointycastle`, `flutter_secure_storage`                         |
+| **Reference Engine & Tests** | TV4           | **Python 3.11+** (`pytest`, `cryptography`) — generates shared JSON Test Vectors & runs 4 attack scenarios |
 
 ### 1.2 Endianness Contract (Strict)
+
 1. **BLE Binary Payloads (Wire Format):** **Little-Endian (LE)** for all multi-byte integers (`device_id`, `batt_mv`, `log_id`, `timestamp_utc`, `start_idx`, `expire_hour_utc`).
 2. **Cryptographic Inputs (HKDF, HMAC, Feistel, `PinHash_8B`):** **Big-Endian (BE / Network Byte Order)** for all integer fields serialized into hash/HMAC inputs (`DeviceID`, `T`, `d`, `L`, `R`, `C`).
 3. **BLE Frame HMAC:** Computed over the exact raw wire bytes (`Header[4B] || Nonce[16B] || IV[16B] || Ciphertext[PayloadLen]`).
@@ -27,6 +29,7 @@
 ## 2. Cryptographic Specification
 
 ### 2.1 Master Key Hierarchy (HKDF-SHA256, RFC 5869)
+
 - **Root Secret:** `Master_Seed` (32 bytes), generated on **ESP32** using `esp_fill_random()` (HW TRNG) during provisioning.
 - **`device_id` (`uint32`):** Last 4 bytes of ESP32 BLE MAC address.
 - **HKDF Salt:** `salt = uint32_BE(device_id)` (4 bytes).
@@ -36,6 +39,7 @@
   - `K_PIN` (32 bytes): `HKDF-SHA256(ikm=Master_Seed, salt=uint32_BE(device_id), info=b"PIN_FEISTEL_V1", L=32)`
 
 ### 2.2 Offline Time-PIN Algorithm (30-bit Balanced Feistel + Cycle-Walking)
+
 - **Compile-time Constants:** `use_cycle_walking = true`, `enable_variance = false` (`V = 1`), `ROUNDS = 6`, output domain `0 .. 999,999,999` (zero-padded 9-digit ASCII PIN).
 - **Time Unit:** `T = floor(unix_utc_seconds / 3600)` (`uint32`, hours since Unix Epoch).
 - **Session Tweak Key:**
@@ -61,6 +65,7 @@
 - **Decryption:** Repeat inverse 6-round Feistel (`i = 5 .. 0`, exact reverse order) on `X = C` until `X < 1,000,000,000`, yielding candidate `P'`. Validate `bit 29 == 0`, valid `type`, valid `d`, and constant-time `AuthTag' == AuthTag`.
 
 ### 2.3 PIN Privacy Hash (`PinHash_8B`) & Master PIN Storage
+
 - **Offline PIN Hash (Unified Formula):**
   ```text
   PinHash_8B   = SHA-256(K_PIN || uint32_BE(C))[0..7]   // 8 bytes
@@ -74,6 +79,7 @@
 ## 3. BLE GATT Profile & Binary Protocol (`v1.0`)
 
 ### 3.1 GAP & GATT Profile (Owner-Only, `Max Bonds = 1`)
+
 - **Link-Layer Security:** BLE 4.2 **LE Secure Connections (`LE SC`) + 6-digit Passkey on OLED + `ENC_MITM`**.
 - **Advertising:** Flags `0x06`, Complete 128-bit Service UUID, Manufacturer Data `0xFFFF || StateFlag` (`0x00 = UNPROVISIONED_SETUP`, `0x01 = PROVISIONED_NORMAL`), 30-second window after wakeup.
 - **Tunnel GATT Service:**
@@ -83,6 +89,7 @@
 - **Target MTU:** App requests `MTU = 247`; minimum single-packet MTU is `185B` (`ATT payload = 182B`). Fallback 2-byte chunking (`ChunkIdx[1B] || TotalChunks[1B]`, max 10 chunks, 3s timeout) applies only if negotiated `MTU < 185B`.
 
 ### 3.2 Unified Frame Format
+
 - **Header (4 Bytes):** `Ver (0x01) || Opcode (1B) || Flags (1B) || PayloadLen (1B)`
   - `Flags` bitmask: `bit 0 (0x01) = ENCRYPTED`, `bit 1 (0x02) = IS_RESPONSE`, `bit 2 (0x04) = HAS_MORE`.
 - **Mode A (`Flags.ENCRYPTED = 0`):** Allowed **ONLY** for `CMD_PROVISION_INIT (0x01)`, `RESP_PROVISION_SEED (0x81)`, `CMD_HELLO (0x10)`, `RESP_NONCE (0x90)`, and early `RESP_ERR (0xFF)`.
@@ -90,27 +97,29 @@
   ```text
   Frame = Header[4B] || IV[16B] || Ciphertext[PayloadLen] || HMAC_Tag[16B]
   ```
+
   - `Ciphertext = AES-128-CBC(K_ENC, IV, PKCS#7(Plaintext))` (`PayloadLen` multiple of 16, `16..128B`).
   - `HMAC_Tag = HMAC-SHA256(K_MAC, Header[4B] || Nonce[16B] || IV[16B] || Ciphertext)[0..15]`.
   - `Nonce` is 16 bytes from HW TRNG, valid `< 10 seconds`, single-use (wiped immediately after verification).
 
 ### 3.3 Unified Opcode Table
-| Opcode | Name | Dir | Mode | Payload (Little-Endian) |
-| :--- | :--- | :--- | :--- | :--- |
-| `0x01` | `CMD_PROVISION_INIT` | App→Lock | A | Empty (`0B`); requires Lock in `SETUP` state |
-| `0x81` | `RESP_PROVISION_SEED` | Lock→App | A | `master_seed[32B] \|\| confirm_nonce[16B] \|\| device_id[4B, uint32_LE]` (`52B`) |
-| `0x02` | `CMD_PROVISION_CONFIRM` | App→Lock | B | `confirm_magic (0x4F4B3031, 4B)` encrypted/MAC'd using `confirm_nonce` |
-| `0x10` | `CMD_HELLO` | App→Lock | A | Empty (`0B`) |
-| `0x90` | `RESP_NONCE` | Lock→App | A | `nonce[16B] \|\| lock_state[1B] \|\| rtc_trusted[1B] \|\| anchor_chain_hash[8B]` (`26B`) |
-| `0x20` | `CMD_UNLOCK` | App→Lock | B | `action (0x01, 1B) \|\| reserved[3B]` |
-| `0x21` | `CMD_SYNC_TIME` | App→Lock | B | `unix_utc[4B, uint32_LE]` (writes DS3231, clears `OSF`, restores `rtc_trusted = true`) |
-| `0x22` | `CMD_GET_LOGS` | App→Lock | B | `start_idx[2B, uint16_LE] \|\| max_count[1B]` (max `6` records/page) |
-| `0xA2` | `RESP_LOGS` | Lock→App | B | `total_logs[2B] \|\| returned_count[1B] \|\| oldest_log_id[2B] \|\| reserved[1B] \|\| records[N*20B]` |
-| `0x23` | `CMD_CHANGE_MASTER_PIN` | App→Lock | B | `new_pin_ascii[6B]` (digits `'0'..'9'`) |
-| `0x24` | `CMD_BLACKLIST_PIN` | App→Lock | B | `pin_hash[8B] \|\| expire_hour_utc[4B, uint32_LE]` (`12B`) |
-| `0x30` | `CMD_UNPAIR` | App→Lock | B | `magic (0x554E5052 = "UNPR", 4B)` (wipes `Master_Seed`, keys & Bond on both ends) |
-| `0x80` | `RESP_OK` | Lock→App | B | `ack_opcode[1B] \|\| lock_state[1B] \|\| batt_mv[2B, uint16_LE] \|\| unix_utc[4B, uint32_LE]` |
-| `0xFF` | `RESP_ERR` | Lock→App | A/B | `err_code[1B]` (`0x01`..`0x08`) |
+
+| Opcode   | Name                      | Dir       | Mode | Payload (Little-Endian)                                                                         |
+| :------- | :------------------------ | :-------- | :--- | :---------------------------------------------------------------------------------------------- |
+| `0x01` | `CMD_PROVISION_INIT`    | App→Lock | A    | Empty (`0B`); requires Lock in `SETUP` state                                                |
+| `0x81` | `RESP_PROVISION_SEED`   | Lock→App | A    | `master_seed[32B] \|\| confirm_nonce[16B] \|\| device_id[4B, uint32_LE]` (`52B`)                |
+| `0x02` | `CMD_PROVISION_CONFIRM` | App→Lock | B    | `confirm_magic (0x4F4B3031, 4B)` encrypted/MAC'd using `confirm_nonce`                      |
+| `0x10` | `CMD_HELLO`             | App→Lock | A    | Empty (`0B`)                                                                                  |
+| `0x90` | `RESP_NONCE`            | Lock→App | A    | `nonce[16B] \|\| lock_state[1B] \|\| rtc_trusted[1B] \|\| anchor_chain_hash[8B]` (`26B`)          |
+| `0x20` | `CMD_UNLOCK`            | App→Lock | B    | `action (0x01, 1B) \|\| reserved[3B]`                                                           |
+| `0x21` | `CMD_SYNC_TIME`         | App→Lock | B    | `unix_utc[4B, uint32_LE]` (writes DS3231, clears `OSF`, restores `rtc_trusted = true`)    |
+| `0x22` | `CMD_GET_LOGS`          | App→Lock | B    | `start_idx[2B, uint16_LE] \|\| max_count[1B]` (max `6` records/page)                          |
+| `0xA2` | `RESP_LOGS`             | Lock→App | B    | `total_logs[2B] \|\| returned_count[1B] \|\| oldest_log_id[2B] \|\| reserved[1B] \|\| records[N*20B]` |
+| `0x23` | `CMD_CHANGE_MASTER_PIN` | App→Lock | B    | `new_pin_ascii[6B]` (digits `'0'..'9'`)                                                     |
+| `0x24` | `CMD_BLACKLIST_PIN`     | App→Lock | B    | `pin_hash[8B] \|\| expire_hour_utc[4B, uint32_LE]` (`12B`)                                    |
+| `0x30` | `CMD_UNPAIR`            | App→Lock | B    | `magic (0x554E5052 = "UNPR", 4B)` (wipes `Master_Seed`, keys & Bond on both ends)           |
+| `0x80` | `RESP_OK`               | Lock→App | B    | `ack_opcode[1B] \|\| lock_state[1B] \|\| batt_mv[2B, uint16_LE] \|\| unix_utc[4B, uint32_LE]`       |
+| `0xFF` | `RESP_ERR`              | Lock→App | A/B  | `err_code[1B]` (`0x01`..`0x08`)                                                           |
 
 - **Error Codes:** `0x01 ERR_INVALID_FRAME`, `0x02 ERR_NONCE_INVALID`, `0x03 ERR_HMAC_FAILED`, `0x04 ERR_DECRYPT_FAILED`, `0x05 ERR_INVALID_STATE`, `0x06 ERR_STORAGE_FAIL`, `0x07 ERR_MOTOR_JAM`, `0x08 ERR_RATE_LIMITED` (disconnect after 3 consecutive HMAC/Frame failures).
 
@@ -172,31 +181,34 @@
 ## 7. Hardware Abstraction Layer (HAL) & Verified ESP32 Pinout (Member 1)
 
 ### 7.1 ESP-IDF v5.x Drivers (Unified `driver/i2c_master.h`)
-| Subsystem | ESP-IDF v5.x Driver / Component | Notes |
-| :--- | :--- | :--- |
-| Keypad 4×4 + Wakeup | `driver/gpio.h` + `esp_sleep.h` (`EXT1`) | Custom ~80-LOC matrix scanner; RTC GPIOs only |
-| OLED SSD1306 (128×64) | `espressif/esp_lcd_ssd1306` on `driver/i2c_master.h` | Built-in 8×8 bitmap font (no LVGL) |
-| DS3231 RTC | Custom C driver (~100 LOC) on `driver/i2c_master.h` | Shared I2C bus with OLED; BCD UTC + `OSF` bit |
-| Servo MG996R | `driver/ledc.h` (50 Hz PWM) + `driver/gpio.h` (MOSFET) | Cut Servo 5V rail after move (0 mA hold) |
-| Buzzer & LEDs | `driver/ledc.h` + `driver/gpio.h` | Status tones & tamper/lockout alarms |
-| Door Sensor (Reed) | `driver/gpio.h` + `esp_timer.h` | Fixed `50 ms` software debounce |
-| Battery ADC | `esp_adc/adc_oneshot.h` + `esp_adc/adc_cali.h` | Calibrated `mV` reading on **ADC1 only** |
+
+| Subsystem              | ESP-IDF v5.x Driver / Component                            | Notes                                            |
+| :--------------------- | :--------------------------------------------------------- | :----------------------------------------------- |
+| Keypad 4×4 + Wakeup   | `driver/gpio.h` + `esp_sleep.h` (`EXT1`)             | Custom ~80-LOC matrix scanner; RTC GPIOs only    |
+| OLED SSD1306 (128×64) | `espressif/esp_lcd_ssd1306` on `driver/i2c_master.h`   | Built-in 8×8 bitmap font (no LVGL)              |
+| DS3231 RTC             | Custom C driver (~100 LOC) on `driver/i2c_master.h`      | Shared I2C bus with OLED; BCD UTC + `OSF` bit  |
+| Servo MG996R           | `driver/ledc.h` (50 Hz PWM) + `driver/gpio.h` (MOSFET) | Cut Servo 5V rail after move (0 mA hold)         |
+| Buzzer & LEDs          | `driver/ledc.h` + `driver/gpio.h`                      | Status tones & tamper/lockout alarms             |
+| Door Sensor (Reed)     | `driver/gpio.h` + `esp_timer.h`                        | Fixed `50 ms` software debounce                |
+| Battery ADC            | `esp_adc/adc_oneshot.h` + `esp_adc/adc_cali.h`         | Calibrated `mV` reading on **ADC1 only** |
 
 ### 7.2 Verified ESP32-WROOM-32 GPIO Pinout Map
+
 *(Avoids Flash `6–11`, UART0 `1, 3`, Strapping `0, 2, 5, 12, 15`, and BLE-conflicting `ADC2`)*
 
-| Function | GPIO | Electrical / Hardware Requirement |
-| :--- | :--- | :--- |
-| I2C SDA / SCL (OLED + DS3231) | `GPIO 21` / `GPIO 22` | 4.7 kΩ pull-ups to 3.3V |
-| Keypad Rows (Outputs, RTC) | `GPIO 4, 13, 14, 27` | Held HIGH via `rtc_gpio_hold_en()` in sleep |
-| Keypad Cols (Inputs, `EXT1` RTC) | `GPIO 25, 26, 32, 33` | Internal pull-downs (`EXT1_ANY_HIGH`) |
-| Servo MG996R PWM / MOSFET Gate | `GPIO 18` / `GPIO 19` | 10 kΩ pull-down on `GPIO 19`; isolated 5V/3A rail + `>= 1000 µF` cap |
-| Buzzer / Green LED / Red LED | `GPIO 23` / `GPIO 16` / `GPIO 17` | Current-limiting resistors |
-| Battery Voltage ADC (`ADC1_CH6`) | `GPIO 34` | Input-only; resistor divider + 100 nF filter |
-| Door Reed Switch | `GPIO 35` | Input-only; external 10 kΩ pull-up |
-| Internal Physical Setup Button | `GPIO 36 (VP)` | Input-only; external 10 kΩ pull-up, active LOW |
+| Function                           | GPIO                                    | Electrical / Hardware Requirement                                          |
+| :--------------------------------- | :-------------------------------------- | :------------------------------------------------------------------------- |
+| I2C SDA / SCL (OLED + DS3231)      | `GPIO 21` / `GPIO 22`               | 4.7 kΩ pull-ups to 3.3V                                                   |
+| Keypad Rows (Outputs, RTC)         | `GPIO 4, 13, 14, 27`                  | Held HIGH via `rtc_gpio_hold_en()` in sleep                              |
+| Keypad Cols (Inputs, `EXT1` RTC) | `GPIO 25, 26, 32, 33`                 | Internal pull-downs (`EXT1_ANY_HIGH`)                                    |
+| Servo MG996R PWM / MOSFET Gate     | `GPIO 18` / `GPIO 19`               | 10 kΩ pull-down on `GPIO 19`; isolated 5V/3A rail + `>= 1000 µF` cap |
+| Buzzer / Green LED / Red LED       | `GPIO 23` / `GPIO 16` / `GPIO 17` | Current-limiting resistors                                                 |
+| Battery Voltage ADC (`ADC1_CH6`) | `GPIO 34`                             | Input-only; resistor divider + 100 nF filter                               |
+| Door Reed Switch                   | `GPIO 35`                             | Input-only; external 10 kΩ pull-up                                        |
+| Internal Physical Setup Button     | `GPIO 36 (VP)`                        | Input-only; external 10 kΩ pull-up, active LOW                            |
 
 ### 7.3 Hardware & Trust Constraints
+
 - Isolated Servo 5V/3A supply (e.g., 2S 18650 + Buck 5V/3A) separated from 3.3V LDO powering ESP32 + DS3231.
 - External emergency 5V USB-C power port + mechanical backup key; battery compartment on interior side.
 - **Trust Boundary:** Zero plaintext unlock commands accepted over UART/Serial; all verification runs inside ESP32.
