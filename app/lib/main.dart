@@ -1,0 +1,355 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'app_setup.dart';
+import 'crypto/ble_frame.dart';
+import 'crypto/offline_pin.dart';
+import 'demo_mode.dart';
+import 'guests/guest_book.dart';
+import 'pairing/pairing_service.dart';
+import 'screens/log_screen.dart';
+import 'screens/pairing_screen.dart';
+import 'screens/pin_screen.dart';
+import 'security/credential_store.dart';
+import 'security/secret_store.dart';
+import 'transport/ble_unavailable_transport.dart';
+import 'transport/lock_transport.dart';
+import 'transport/mock_lock_transport.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final setup = await loadAppSetup(
+    secrets: PlatformSecretStore(),
+    guestFile: FileGuestStorage(),
+    mockLatency: const Duration(milliseconds: 500),
+  );
+  runApp(
+    OwnerApp(
+      transport: setup.transport,
+      pinEngine: setup.pinEngine,
+      deviceId: setup.deviceId,
+      keys: setup.keys,
+      guestBook: setup.guestBook,
+      credentialStore: setup.credentialStore,
+      simulation: setup.simulation,
+      simulationTransport: () =>
+          MockLockTransport(latency: const Duration(milliseconds: 500)),
+    ),
+  );
+}
+
+class OwnerApp extends StatelessWidget {
+  const OwnerApp({
+    super.key,
+    required this.transport,
+    required this.pinEngine,
+    required this.deviceId,
+    required this.guestBook,
+    this.keys,
+    this.credentialStore,
+    this.simulation = true,
+    this.clock = DateTime.now,
+    this.simulationTransport = MockLockTransport.new,
+  });
+
+  /// Demo seed + mock lock (no paired lock yet).
+  final bool simulation;
+  final LockTransport transport;
+  final OfflinePinEngine pinEngine;
+  final int deviceId;
+  final GuestBook guestBook;
+
+  /// BLE keys of the paired lock; null means the demo seed.
+  final BleKeys? keys;
+  final CredentialStore? credentialStore;
+  final DateTime Function() clock;
+
+  /// Builds the mock lock used after unpairing when the current transport
+  /// is a real one.
+  final MockLockTransport Function() simulationTransport;
+
+  static const _seedColor = Color(0xFF00796B);
+
+  static ThemeData _buildTheme(Brightness brightness) {
+    final colors = ColorScheme.fromSeed(
+      seedColor: _seedColor,
+      brightness: brightness,
+    );
+    final radius = BorderRadius.circular(16);
+    final shape = RoundedRectangleBorder(borderRadius: radius);
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: colors,
+      appBarTheme: AppBarTheme(
+        backgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        color: colors.surfaceContainerLow,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: colors.outlineVariant),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: colors.surfaceContainerLowest,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        border: OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: BorderSide(color: colors.outlineVariant),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: BorderSide(color: colors.outlineVariant),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: radius,
+          borderSide: BorderSide(color: colors.primary, width: 2),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+          shape: shape,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          shape: shape,
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: shape,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          shape: shape,
+          side: BorderSide(color: colors.outlineVariant),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: shape,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Smart Lock',
+      locale: const Locale('vi'),
+      supportedLocales: const [Locale('vi')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: _buildTheme(Brightness.light),
+      darkTheme: _buildTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
+      home: _Home(
+        transport: transport,
+        pinEngine: pinEngine,
+        deviceId: deviceId,
+        keys: keys ?? MockLockTransport.demoKeys,
+        clock: clock,
+        guestBook: guestBook,
+        credentialStore: credentialStore,
+        simulation: simulation,
+        simulationTransport: simulationTransport,
+      ),
+    );
+  }
+}
+
+class _Home extends StatefulWidget {
+  const _Home({
+    required this.transport,
+    required this.pinEngine,
+    required this.deviceId,
+    required this.keys,
+    required this.clock,
+    required this.guestBook,
+    required this.credentialStore,
+    required this.simulation,
+    required this.simulationTransport,
+  });
+  final bool simulation;
+  final MockLockTransport Function() simulationTransport;
+  final LockTransport transport;
+  final OfflinePinEngine pinEngine;
+  final int deviceId;
+  final BleKeys keys;
+  final DateTime Function() clock;
+  final GuestBook guestBook;
+  final CredentialStore? credentialStore;
+
+  @override
+  State<_Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<_Home> {
+  int _tab = 0;
+  late bool _simulation = widget.simulation;
+  late LockTransport _transport = widget.transport;
+  late int _deviceId = widget.deviceId;
+  late BleKeys _keys = widget.keys;
+  late OfflinePinEngine _pinEngine = widget.pinEngine;
+  late GuestBook _guestBook = widget.guestBook;
+  late CredentialStore _credentialStore =
+      widget.credentialStore ?? CredentialStore(MemorySecretStore());
+
+  @override
+  void didUpdateWidget(_Home old) {
+    super.didUpdateWidget(old);
+    if (old.simulation != widget.simulation) _simulation = widget.simulation;
+    if (old.transport != widget.transport) _transport = widget.transport;
+    if (old.deviceId != widget.deviceId) _deviceId = widget.deviceId;
+    if (old.keys != widget.keys) _keys = widget.keys;
+    if (old.pinEngine != widget.pinEngine) _pinEngine = widget.pinEngine;
+    if (old.guestBook != widget.guestBook) _guestBook = widget.guestBook;
+    if (old.credentialStore != widget.credentialStore) {
+      _credentialStore =
+          widget.credentialStore ?? CredentialStore(MemorySecretStore());
+    }
+  }
+
+  /// Switches to the paired lock only once its guest book has loaded, so a
+  /// PIN issued right after pairing cannot be wiped by a late `load()`.
+  Future<void> _onPaired(PairingResult result) async {
+    final kPin = result.credentials.kPin;
+    final nextBook = GuestBook(kPin: kPin, storage: _guestBook.storage);
+    await nextBook.load();
+    if (!mounted) return;
+    setState(() {
+      _simulation = false;
+      _deviceId = result.deviceId;
+      _keys = BleKeys.derive(
+        result.credentials.masterSeed,
+        result.credentials.deviceId,
+      );
+      _pinEngine = OfflinePinEngine(kPin: kPin);
+      _guestBook = nextBook;
+    });
+  }
+
+  /// Back to simulation right away: demo seed, demo guest book view, and a
+  /// mock lock (the current one if it is already a mock). Without the DEMO
+  /// build flag there is no mock lock: BLE only.
+  Future<void> _onUnpaired(UnpairResult result) async {
+    final kPin = deriveKPin(
+      MockLockTransport.demoMasterSeed,
+      MockLockTransport.demoDeviceId,
+    );
+    final nextBook = GuestBook(kPin: kPin, storage: _guestBook.storage);
+    await nextBook.load();
+    if (!mounted) return;
+    final current = _transport;
+    setState(() {
+      _simulation = true;
+      _deviceId = MockLockTransport.demoDeviceId;
+      _keys = MockLockTransport.demoKeys;
+      _pinEngine = OfflinePinEngine(kPin: kPin);
+      _guestBook = nextBook;
+      _transport = !DemoMode.enabled
+          ? const BleUnavailableTransport()
+          : current is MockLockTransport
+          ? current
+          : widget.simulationTransport();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        leading: Icon(Icons.lock_outline_rounded, color: colors.primary),
+        titleSpacing: 0,
+        title: const Text(
+          'Smart Lock',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          Container(
+            margin: const EdgeInsets.only(right: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: colors.secondaryContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Text(
+              !_simulation
+                  ? 'Đã ghép đôi'
+                  : DemoMode.enabled
+                  ? 'Chế độ demo'
+                  : 'Chưa ghép đôi',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: colors.onSecondaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                PinScreen(
+                  engine: _pinEngine,
+                  deviceId: _deviceId,
+                  guestBook: _guestBook,
+                  clock: widget.clock,
+                ),
+                LogScreen(
+                  transport: _transport,
+                  keys: _keys,
+                  guestBook: _guestBook,
+                  clock: widget.clock,
+                  needsPairing: _simulation && !DemoMode.enabled,
+                  onOpenPairing: () => setState(() => _tab = 2),
+                ),
+                PairingScreen(
+                  transport: _transport,
+                  credentialStore: _credentialStore,
+                  pairedDeviceId: _simulation ? null : _deviceId,
+                  onPaired: _onPaired,
+                  onUnpaired: _onUnpaired,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (value) => setState(() => _tab = value),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.dialpad_rounded),
+            label: 'Tạo PIN',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.history_rounded),
+            label: 'Nhật ký',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.bluetooth_rounded),
+            label: 'Ghép đôi',
+          ),
+        ],
+      ),
+    );
+  }
+}
