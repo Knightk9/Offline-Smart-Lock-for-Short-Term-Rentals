@@ -12,7 +12,7 @@
 
 ---
 
-> **Ghi chú đồng bộ phần cứng thực tế:** Thiết kế dưới đây bám sát cấu hình phần cứng đã chốt tại `DacTaPhanCung_SoDoChan.md` và `ThuVienDriver_GiaoTiepAPIHAL.md` (bàn phím cảm ứng 16 phím **TTP229**, cơ cấu chốt **Động cơ GA12-N20 6V + Cầu H TB6612FNG + MOSFET cắt nguồn IRF9540N/C1815**, cảm biến cửa **Reed Switch MC-38**, nguồn cách ly **6V / 3.3V**), đồng thời ánh xạ trực tiếp tới bộ API firmware `sl_sec` đã triển khai.
+> **Ghi chú đồng bộ phần cứng thực tế:** Thiết kế dưới đây bám sát cấu hình phần cứng đã chốt tại `DacTaPhanCung_SoDoChan.md` và `ThuVienDriver_GiaoTiepAPIHAL.md` (bàn phím cảm ứng 16 phím **TTP229**, cơ cấu chốt **Động cơ GA12-N20 6V + Cầu H TB6612FNG + MOSFET cắt nguồn IRF9540N/C1815**, cảm biến cửa **Reed Switch MC-38**, nguồn cách ly **6V / 3.3V**), đồng thời ánh xạ PlatformIO IDEtrực tiếp tới bộ API firmware `sl_sec` đã triển khai.
 
 ---
 
