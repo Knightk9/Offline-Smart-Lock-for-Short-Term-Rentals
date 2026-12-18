@@ -201,6 +201,10 @@ abstract interface class LockLink {
   /// the owner then has to "Forget this device" in Bluetooth settings, or
   /// pairing again fails (GATT 133).
   Future<bool> forgetBond();
+
+  /// Points later exchanges at one paired lock (its BLE remote id), when
+  /// the owner switches locks. Null: find a provisioned lock by scanning.
+  void useLock(String? lockId);
 }
 
 /// [LockLink.endSession] for transports that have one; never throws.

@@ -158,6 +158,13 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
   @override
   Future<void> endSession() => _disconnect();
 
+  @override
+  void useLock(String? lockId) {
+    if (lockId == _lockId) return;
+    _lockId = lockId;
+    _disconnect(); // The next exchange connects to the new lock.
+  }
+
   /// Closes the link (e.g. when the app goes to the background).
   Future<void> close() => _disconnect();
 

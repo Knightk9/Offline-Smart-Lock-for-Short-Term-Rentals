@@ -29,7 +29,7 @@ class PinScreen extends StatefulWidget {
   /// demo one, so no PIN is made until a lock is paired.
   final bool needsPairing;
 
-  /// Opens the Ghép đôi tab.
+  /// Opens the Khóa tab (pairing).
   final VoidCallback? onOpenPairing;
 
   final OfflinePinEngine engine;

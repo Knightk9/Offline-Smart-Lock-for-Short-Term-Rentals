@@ -149,12 +149,27 @@ final class MemoryGuestStorage implements GuestStorage {
 
 /// Issued PINs with guest names, and lookup from a log record's
 /// `pin_short_id` back to the guest.
+///
+/// One file holds the PINs of every paired lock. A book shows only the PINs
+/// of its own lock: those whose `pin_short_id` matches its [kPin] (each lock
+/// has its own K_PIN), so a PIN is never revoked on the wrong lock.
 final class GuestBook extends ChangeNotifier {
   GuestBook({required this.kPin, required this.storage});
 
   final Uint8List kPin;
   final GuestStorage storage;
+
+  /// Everything in the file, all locks, oldest first.
+  final _all = <IssuedPin>[];
+
+  /// This lock's PINs, oldest first.
   final _pins = <IssuedPin>[];
+
+  bool _isMine(IssuedPin p) => shortIdOf(kPin, p.pin) == p.shortId;
+
+  void _select() => _pins
+    ..clear()
+    ..addAll(_all.where(_isMine));
 
   /// Newest first.
   List<IssuedPin> get pins => List.unmodifiable(_pins.reversed);
@@ -173,20 +188,21 @@ final class GuestBook extends ChangeNotifier {
   /// Loads what was saved earlier. A corrupt or undecryptable file is
   /// treated as empty rather than blocking the app.
   Future<void> load() async {
-    _pins.clear();
+    _all.clear();
     try {
       final text = await storage.read();
       if (text != null) {
         final list = jsonDecode(text) as List;
-        _pins.addAll(
+        _all.addAll(
           list.map((e) => IssuedPin.fromJson(e as Map<String, dynamic>)),
         );
       }
     } on Object catch (e) {
       // Type only: a FormatException message quotes the file (PINs).
       debugPrint('Guest book unreadable (${e.runtimeType}), starting empty');
-      _pins.clear();
+      _all.clear();
     }
+    _select();
     notifyListeners();
   }
 
@@ -209,9 +225,10 @@ final class GuestBook extends ChangeNotifier {
       shortId: shortIdOf(kPin, pin),
       issuedAt: issuedAt,
     );
+    _all.add(entry);
     _pins.add(entry);
     notifyListeners();
-    await storage.write(jsonEncode(_pins));
+    await storage.write(jsonEncode(_all));
     return entry;
   }
 
@@ -222,11 +239,12 @@ final class GuestBook extends ChangeNotifier {
   /// lock blacklists the PIN itself, so every entry with the same PIN is
   /// marked.
   Future<void> markRevoked(String pin) async {
-    for (var i = 0; i < _pins.length; i++) {
-      if (_pins[i].pin == pin) _pins[i] = _pins[i].asRevoked();
+    for (var i = 0; i < _all.length; i++) {
+      if (_all[i].pin == pin && _isMine(_all[i])) _all[i] = _all[i].asRevoked();
     }
+    _select();
     notifyListeners();
-    await storage.write(jsonEncode(_pins));
+    await storage.write(jsonEncode(_all));
   }
 
   /// The newest PIN the lock would accept at [now], given the synced [log]

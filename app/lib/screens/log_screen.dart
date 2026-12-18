@@ -25,7 +25,7 @@ class LogScreen extends StatefulWidget {
   /// ask the owner to pair first instead of trying the lock.
   final bool needsPairing;
 
-  /// Opens the Ghép đôi tab.
+  /// Opens the Khóa tab (pairing).
   final VoidCallback? onOpenPairing;
 
   /// BLE keys of the current lock (demo seed in simulation).

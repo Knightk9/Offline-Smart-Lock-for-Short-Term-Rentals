@@ -160,7 +160,8 @@ void main() {
       final secrets = MemorySecretStore();
       await CredentialStore(secrets)
           .savePairing(LockCredentials(deviceId: _deviceId, masterSeed: _seed));
-      secrets.values.removeWhere((k, _) => k.contains('device_id'));
+      // The seed is written first; the lock list is the commit.
+      secrets.values.remove('locks.v2');
       expect(await CredentialStore(secrets).load(), isNull);
     });
 

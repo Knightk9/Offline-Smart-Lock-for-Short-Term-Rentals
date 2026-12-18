@@ -503,7 +503,10 @@ void main() {
           ),
         );
         expect(await CredentialStore(secrets).load(), isNull);
-        expect(await secrets.read('lock.master_seed.v1'), isNull);
+        expect(
+          secrets.values.keys.where((k) => k.contains('master_seed')),
+          isEmpty,
+        );
         expect((await mock.scanLocks()).first.inSetupMode, isTrue);
       },
     );

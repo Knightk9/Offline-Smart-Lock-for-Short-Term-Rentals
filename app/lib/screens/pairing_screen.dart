@@ -7,33 +7,46 @@ import '../security/credential_store.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
 
-/// Owner pairing flow: scan nearby locks, bond through the operating
-/// system's pairing dialog (the 6-digit OLED passkey is typed there, never in
-/// this screen), receive `RESP_PROVISION_SEED`, save the seed in secure
-/// storage, and report success or failure.
+/// The Khóa tab: the locks this phone is paired with (choose the one in
+/// use, rename, unpair each) and the pairing flow for another lock: scan
+/// nearby locks, bond through the operating system's pairing dialog (the
+/// 6-digit OLED passkey is typed there, never in this screen), receive
+/// `RESP_PROVISION_SEED`, save the seed in secure storage.
 class PairingScreen extends StatefulWidget {
   const PairingScreen({
     super.key,
     required this.transport,
     required this.credentialStore,
-    this.pairedDeviceId,
+    this.locks = const [],
+    this.activeDeviceId,
     this.onPaired,
-    this.onUnpaired,
+    this.onSelect,
+    this.onRename,
+    this.onUnpair,
   });
 
   final LockTransport transport;
   final CredentialStore credentialStore;
 
-  /// Currently paired lock's `device_id`, or null while in simulation mode.
-  final int? pairedDeviceId;
+  /// Every lock this phone is paired with, oldest first.
+  final List<PairedLock> locks;
+
+  /// The lock in use (PINs, logs), or null while in simulation mode.
+  final int? activeDeviceId;
 
   /// Invoked after `master_seed` and `device_id` have been saved in secure
-  /// storage.
+  /// storage; the new lock becomes the one in use.
   final ValueChanged<PairingResult>? onPaired;
 
-  /// Invoked after the pairing data was wiped from secure storage; the app
-  /// should return to simulation before this completes.
-  final Future<void> Function(UnpairResult result)? onUnpaired;
+  /// Makes a paired lock the one in use.
+  final Future<void> Function(int deviceId)? onSelect;
+
+  /// Renames a paired lock.
+  final Future<void> Function(int deviceId, String name)? onRename;
+
+  /// Unpairs one lock (CMD_UNPAIR, then the phone forgets it). Without it
+  /// the screen calls [PairingService.unpair] itself.
+  final Future<UnpairResult> Function(int deviceId)? onUnpair;
 
   @override
   State<PairingScreen> createState() => _PairingScreenState();
@@ -49,7 +62,9 @@ class _PairingScreenState extends State<PairingScreen> {
   String? _error;
   bool _scanning = false;
   bool _pairing = false;
-  bool _unpairing = false;
+
+  /// The lock being unpaired, if any.
+  int? _unpairing;
 
   /// A real lock was unpaired but the phone kept its Bluetooth bond (iOS,
   /// or the lock was out of reach): ask the owner to forget it in settings.
@@ -181,9 +196,12 @@ class _PairingScreenState extends State<PairingScreen> {
   void _selectLock(DiscoveredLock lock) {
     if (_scanning || _pairing) return;
     if (!lock.inSetupMode) {
+      final mine = widget.locks.any((l) => l.lockId == lock.id);
       _toast(
-        'Khóa này đã có chủ. Hãy đặt lại khóa trước khi ghép đôi.',
-        error: true,
+        mine
+            ? 'Điện thoại đã ghép với khóa này rồi.'
+            : 'Khóa này đã có chủ. Hãy đặt lại khóa trước khi ghép đôi.',
+        error: !mine,
       );
       return;
     }
@@ -240,8 +258,38 @@ class _PairingScreenState extends State<PairingScreen> {
     }
   }
 
-  Future<void> _unpair() async {
-    if (_unpairing) return;
+  Future<void> _select(PairedLock lock) async {
+    if (_unpairing != null || lock.deviceId == widget.activeDeviceId) return;
+    await widget.onSelect?.call(lock.deviceId);
+    if (!mounted) return;
+    setState(() {
+      _result = null;
+      _error = null;
+      _errorTitle = null;
+    });
+    _toast('Đang dùng ${lock.name}.');
+  }
+
+  Future<void> _rename(PairedLock lock) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenameDialog(initial: lock.name),
+    );
+    if (name == null || name == lock.name || !mounted) return;
+    try {
+      await widget.onRename?.call(lock.deviceId, name);
+    } on Object catch (e) {
+      debugPrint('Rename failed (${e.runtimeType})');
+      if (mounted) _toast('Không đổi được tên khóa. Hãy thử lại.', error: true);
+      return;
+    }
+    if (mounted) _toast('Đã đổi tên thành $name.');
+  }
+
+  Future<void> _unpair(PairedLock lock) async {
+    if (_unpairing != null) return;
+    final last = widget.locks.length <= 1;
+    final toDemo = last && DemoMode.enabled;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) {
@@ -249,10 +297,10 @@ class _PairingScreenState extends State<PairingScreen> {
         return AlertDialog(
           key: const ValueKey('unpair-dialog'),
           icon: const Icon(Icons.link_off_rounded),
-          title: const Text('Huỷ ghép đôi?'),
+          title: Text('Huỷ ghép đôi ${lock.name}?'),
           content: Text(
             'Điện thoại sẽ quên khóa này'
-            '${DemoMode.enabled ? ' và chuyển về Chế độ demo' : ''}.\n\n'
+            '${toDemo ? ' và chuyển về Chế độ demo' : ''}.\n\n'
             'Với khóa thật, khóa cũng sẽ được đặt lại để ghép với điện thoại '
             'mới. Các mã PIN đã gửi vẫn dùng được cho đến khi khóa đặt lại xong.',
           ),
@@ -277,43 +325,46 @@ class _PairingScreenState extends State<PairingScreen> {
     );
     if (confirmed != true || !mounted) return;
 
-    setState(() => _unpairing = true);
+    setState(() => _unpairing = lock.deviceId);
     final UnpairResult result;
     try {
-      result = await _service.unpair();
+      final onUnpair = widget.onUnpair;
+      result = onUnpair != null
+          ? await onUnpair(lock.deviceId)
+          : await _service.unpair(deviceId: lock.deviceId);
     } on ProvisioningException catch (e) {
       if (!mounted) return;
       final message = _friendlyError(e, unpairing: true);
       setState(() {
-        _unpairing = false;
+        _unpairing = null;
         _errorTitle = 'Huỷ ghép đôi thất bại';
         _error = message;
       });
       _toast(message, error: true);
       return;
     }
-    await widget.onUnpaired?.call(result);
     if (!mounted) return;
     final lockStillPaired = !result.simulated && !result.lockNotified;
     setState(() {
-      _unpairing = false;
+      _unpairing = null;
       _forgetDeviceHint = !result.simulated && !result.bondRemoved;
       _result = null;
       _locks = null;
       _selected = null;
       _errorTitle = lockStillPaired ? 'Chưa báo được cho khóa' : null;
       _error = lockStillPaired
-          ? 'Điện thoại đã quên khóa, nhưng không liên lạc được với khóa. '
-                'Hãy đặt lại khóa trực tiếp trên cửa trước khi ghép đôi lại.'
+          ? 'Điện thoại đã quên ${lock.name}, nhưng không liên lạc được với '
+                'khóa. Hãy đặt lại khóa trực tiếp trên cửa trước khi ghép đôi '
+                'lại.'
           : null;
     });
     _scrollToBanner();
-    _toast(switch ((lockStillPaired, DemoMode.enabled)) {
+    _toast(switch ((lockStillPaired, toDemo)) {
       (true, true) =>
         'Đã về Chế độ demo, nhưng khóa cần được đặt lại trên cửa.',
       (true, false) => 'Đã huỷ ghép đôi, nhưng khóa cần được đặt lại trên cửa.',
       (false, true) => 'Đã huỷ ghép đôi. Đang ở Chế độ demo.',
-      (false, false) => 'Đã huỷ ghép đôi.',
+      (false, false) => 'Đã huỷ ghép đôi ${lock.name}.',
     }, error: lockStillPaired);
   }
 
@@ -342,13 +393,22 @@ class _PairingScreenState extends State<PairingScreen> {
     final mockPasskey = selected == null
         ? null
         : _mock?.mockOledPasskeyFor(selected.id);
+    final paired = widget.locks;
+    final pairedIds = {
+      for (final l in paired)
+        if (l.lockId != null) l.lockId!,
+    };
+    String? activeName;
+    for (final l in paired) {
+      if (l.deviceId == widget.activeDeviceId) activeName = l.name;
+    }
 
     return ListView(
       controller: _scroll,
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          'Ghép đôi khóa',
+          paired.isEmpty ? 'Ghép đôi khóa' : 'Khóa của bạn',
           style: theme.textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.w700,
           ),
@@ -356,7 +416,8 @@ class _PairingScreenState extends State<PairingScreen> {
         const SizedBox(height: 16),
         _StatusBanner(
           result: _result,
-          pairedDeviceId: widget.pairedDeviceId,
+          activeName: activeName,
+          paired: widget.activeDeviceId != null,
           errorTitle: _errorTitle,
           errorMessage: _error,
         ),
@@ -365,123 +426,134 @@ class _PairingScreenState extends State<PairingScreen> {
           const _ForgetDeviceHint(),
         ],
         const SizedBox(height: 16),
-        if (widget.pairedDeviceId != null)
+        if (paired.isNotEmpty) ...[
           Card(
+            key: const ValueKey('paired-locks'),
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'Khóa hiện tại',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Mỗi khóa chỉ dùng với một điện thoại. Hãy huỷ ghép đôi '
-                    'trước khi đổi sang khóa khác.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  OutlinedButton.icon(
-                    key: const ValueKey('unpair'),
-                    onPressed: _unpairing ? null : _unpair,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: colors.error,
-                    ),
-                    icon: _unpairing
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.link_off_rounded),
-                    label: Text(
-                      _unpairing ? 'Đang huỷ ghép đôi…' : 'Huỷ ghép đôi',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          )
-        else
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '1. Tìm khóa ở gần',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Text(
+                      'Khóa đã ghép',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonalIcon(
-                        key: const ValueKey('scan-locks'),
-                        onPressed: _scanning || _pairing ? null : _scan,
-                        icon: _scanning
-                            ? const SizedBox.square(
-                                key: ValueKey('scan-progress'),
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.bluetooth_searching_rounded),
-                        label: Text(_scanning ? 'Đang quét…' : 'Quét khóa'),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 16),
-                  if (locks == null)
-                    Text(
-                      _scanning ? 'Đang tìm khóa ở gần…' : 'Bật chế độ ghép đôi trên khóa rồi nhấn "Quét khóa".',
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: Text(
+                      paired.length > 1
+                          ? 'Chạm vào một khóa để tạo mã PIN và xem nhật ký '
+                                'của khóa đó.'
+                          : 'Mã PIN và nhật ký là của khóa này.',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
-                    )
-                  else if (locks.isEmpty)
-                    Text(
-                      'Chưa thấy khóa nào ở gần. Hãy đứng gần cửa rồi thử lại.',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    )
-                  else
-                    Column(
-                      children: [
-                        for (var i = 0; i < locks.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              indent: 16,
-                              endIndent: 16,
-                              color: colors.outlineVariant,
-                            ),
-                          _LockTile(
-                            lock: locks[i],
-                            selected: selected?.id == locks[i].id,
-                            onTap: _scanning || _pairing
-                                ? null
-                                : () => _selectLock(locks[i]),
-                          ),
-                        ],
-                      ],
                     ),
+                  ),
+                  for (var i = 0; i < paired.length; i++) ...[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        indent: 16,
+                        endIndent: 16,
+                        color: colors.outlineVariant,
+                      ),
+                    _PairedLockTile(
+                      lock: paired[i],
+                      active: paired[i].deviceId == widget.activeDeviceId,
+                      unpairing: _unpairing == paired[i].deviceId,
+                      busy: _unpairing != null || _pairing,
+                      onSelect: () => _select(paired[i]),
+                      onRename: () => _rename(paired[i]),
+                      onUnpair: () => _unpair(paired[i]),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
-        if (selected != null && widget.pairedDeviceId == null) ...[
+          const SizedBox(height: 16),
+        ],
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        paired.isEmpty ? '1. Tìm khóa ở gần' : 'Ghép thêm khóa',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('scan-locks'),
+                      onPressed: _scanning || _pairing ? null : _scan,
+                      icon: _scanning
+                          ? const SizedBox.square(
+                              key: ValueKey('scan-progress'),
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.bluetooth_searching_rounded),
+                      label: Text(_scanning ? 'Đang quét…' : 'Quét khóa'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (locks == null)
+                  Text(
+                    _scanning
+                        ? 'Đang tìm khóa ở gần…'
+                        : 'Bật chế độ ghép đôi trên khóa rồi nhấn "Quét khóa".',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  )
+                else if (locks.isEmpty)
+                  Text(
+                    'Chưa thấy khóa nào ở gần. Hãy đứng gần cửa rồi thử lại.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  )
+                else
+                  Column(
+                    children: [
+                      for (var i = 0; i < locks.length; i++) ...[
+                        if (i > 0)
+                          Divider(
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                            color: colors.outlineVariant,
+                          ),
+                        _LockTile(
+                          lock: locks[i],
+                          pairedHere: pairedIds.contains(locks[i].id),
+                          selected: selected?.id == locks[i].id,
+                          onTap: _scanning || _pairing
+                              ? null
+                              : () => _selectLock(locks[i]),
+                        ),
+                      ],
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (selected != null) ...[
           const SizedBox(height: 16),
           Card(
             child: Padding(
@@ -490,7 +562,7 @@ class _PairingScreenState extends State<PairingScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '2. Kết nối với khóa',
+                    paired.isEmpty ? '2. Kết nối với khóa' : 'Kết nối với khóa',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -681,13 +753,15 @@ class _ForgetDeviceHint extends StatelessWidget {
 class _StatusBanner extends StatelessWidget {
   const _StatusBanner({
     required this.result,
-    required this.pairedDeviceId,
+    required this.activeName,
+    required this.paired,
     required this.errorTitle,
     required this.errorMessage,
   });
 
   final PairingResult? result;
-  final int? pairedDeviceId;
+  final String? activeName;
+  final bool paired;
   final String? errorTitle;
   final String? errorMessage;
 
@@ -717,13 +791,15 @@ class _StatusBanner extends StatelessWidget {
       icon = Icons.verified_rounded;
       title = 'Ghép đôi thành công';
       subtitle = 'Điện thoại đã ghép đôi với ${result!.lockName}.';
-    } else if (pairedDeviceId != null) {
+    } else if (paired) {
       bg = colors.primaryContainer;
       fg = colors.onPrimaryContainer;
       accent = colors.primary;
       icon = Icons.verified_user_outlined;
       title = 'Đã ghép đôi với khóa';
-      subtitle = 'Điện thoại này tạo được mã PIN và xem được nhật ký của khóa.';
+      subtitle = activeName == null
+          ? 'Điện thoại này tạo được mã PIN và xem được nhật ký của khóa.'
+          : 'Đang dùng $activeName: tạo mã PIN và xem nhật ký của khóa này.';
     } else {
       bg = colors.surfaceContainerHigh;
       fg = colors.onSurfaceVariant;
@@ -742,8 +818,7 @@ class _StatusBanner extends StatelessWidget {
           color: bg,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color:
-                errorMessage != null || result != null || pairedDeviceId != null
+            color: errorMessage != null || result != null || paired
                 ? accent.withValues(alpha: 0.3)
                 : colors.outlineVariant,
           ),
@@ -792,9 +867,13 @@ class _LockTile extends StatelessWidget {
     required this.lock,
     required this.selected,
     required this.onTap,
+    this.pairedHere = false,
   });
 
   final DiscoveredLock lock;
+
+  /// Already paired with this phone.
+  final bool pairedHere;
   final bool selected;
   final VoidCallback? onTap;
 
@@ -834,7 +913,11 @@ class _LockTile extends StatelessWidget {
         ),
       ),
       subtitle: Text(
-        setup ? 'Sẵn sàng ghép đôi' : 'Khóa đã có chủ',
+        setup
+            ? 'Sẵn sàng ghép đôi'
+            : pairedHere
+            ? 'Đã ghép với điện thoại này'
+            : 'Khóa đã có chủ',
         style: theme.textTheme.bodySmall?.copyWith(color: subFg),
       ),
       trailing: selected
@@ -850,6 +933,156 @@ class _LockTile extends StatelessWidget {
                   )
                 : null),
       onTap: onTap,
+    );
+  }
+}
+
+/// One paired lock: tap to use it; rename and unpair buttons.
+class _PairedLockTile extends StatelessWidget {
+  const _PairedLockTile({
+    required this.lock,
+    required this.active,
+    required this.unpairing,
+    required this.busy,
+    required this.onSelect,
+    required this.onRename,
+    required this.onUnpair,
+  });
+
+  final PairedLock lock;
+  final bool active;
+  final bool unpairing;
+  final bool busy;
+  final VoidCallback onSelect;
+  final VoidCallback onRename;
+  final VoidCallback onUnpair;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final hex = lock.deviceId.toRadixString(16).padLeft(8, '0').toUpperCase();
+    final fg = active ? colors.onSecondaryContainer : colors.onSurface;
+    final subFg = active
+        ? colors.onSecondaryContainer
+        : colors.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: ListTile(
+        key: ValueKey('paired-$hex'),
+        selected: active,
+        contentPadding: const EdgeInsets.only(left: 8, right: 0),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        tileColor: active ? colors.secondaryContainer : null,
+        selectedTileColor: colors.secondaryContainer,
+        leading: Icon(
+          active
+              ? Icons.radio_button_checked_rounded
+              : Icons.radio_button_unchecked_rounded,
+          color: active ? colors.primary : colors.onSurfaceVariant,
+          semanticLabel: active ? 'Đang dùng' : 'Chọn khóa này',
+        ),
+        title: Text(
+          lock.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: fg,
+          ),
+        ),
+        subtitle: Text(
+          [
+            if (active) 'Đang dùng',
+            'Mã $hex',
+            if (lock.simulated) 'demo',
+          ].join(' · '),
+          style: theme.textTheme.bodySmall?.copyWith(color: subFg),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              key: ValueKey('rename-$hex'),
+              tooltip: 'Đổi tên',
+              onPressed: busy ? null : onRename,
+              icon: const Icon(Icons.edit_rounded),
+            ),
+            IconButton(
+              key: ValueKey('unpair-$hex'),
+              tooltip: 'Huỷ ghép đôi',
+              color: colors.error,
+              onPressed: busy ? null : onUnpair,
+              icon: unpairing
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.link_off_rounded),
+            ),
+          ],
+        ),
+        onTap: busy || active ? null : onSelect,
+      ),
+    );
+  }
+}
+
+/// Asks for a new lock name (1–32 characters).
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _name = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  String get _clean => _name.text.trim();
+
+  void _save() {
+    if (_clean.isNotEmpty) Navigator.of(context).pop(_clean);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const ValueKey('rename-dialog'),
+      title: const Text('Đổi tên khóa'),
+      content: TextField(
+        key: const ValueKey('rename-field'),
+        controller: _name,
+        autofocus: true,
+        maxLength: CredentialStore.maxNameLength,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(
+          labelText: 'Tên khóa',
+          hintText: 'Ví dụ: Phòng 201',
+        ),
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => _save(),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('rename-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Huỷ'),
+        ),
+        FilledButton(
+          key: const ValueKey('rename-save'),
+          onPressed: _clean.isEmpty ? null : _save,
+          child: const Text('Lưu'),
+        ),
+      ],
     );
   }
 }

@@ -145,9 +145,14 @@ final class PairingService {
     }
 
     try {
-      await credentialStore.savePairing(credentials);
+      await credentialStore.savePairing(
+        credentials,
+        name: lock.name,
+        lockId: lock.id,
+      );
     } on Object {
-      await _forgetQuietly(); // A half-written pairing must not survive.
+      // A half-written pairing must not survive.
+      await _forgetQuietly(credentials.deviceId);
       throw const ProvisioningException(
         ProvisioningFailure.storageFailed,
         'Không lưu được khóa chủ vào bộ nhớ an toàn.',
@@ -159,7 +164,7 @@ final class PairingService {
     try {
       await _confirm(lock.id, seed);
     } on ProvisioningException {
-      await _forgetQuietly();
+      await _forgetQuietly(credentials.deviceId);
       rethrow;
     }
 
@@ -170,9 +175,9 @@ final class PairingService {
     );
   }
 
-  Future<void> _forgetQuietly() async {
+  Future<void> _forgetQuietly(int deviceId) async {
     try {
-      await credentialStore.forget();
+      await credentialStore.forget(deviceId);
     } on Object {
       // Nothing more to do; load() treats a half pairing as unpaired.
     }
@@ -240,7 +245,9 @@ final class PairingService {
     );
   }
 
-  /// Undoes pairing. A real lock gets `CMD_UNPAIR` ("UNPR", Mode B under a
+  /// Undoes the pairing with [deviceId] (default: the active lock). The
+  /// transport must reach that lock: with several locks the app makes it
+  /// the active one first. A real lock gets `CMD_UNPAIR` ("UNPR", Mode B under a
   /// fresh `CMD_HELLO` nonce); a mock pairing is reset on the mock instead.
   /// The seed, device id and mock flag are then always removed from secure
   /// storage, even if the lock could not be reached.
@@ -248,18 +255,20 @@ final class PairingService {
   /// Order (TV4 feedback §2.2): the lock's `RESP_OK` is verified first, then
   /// the seed is wiped, then the OS bond is removed, then the link closed.
   /// The lock drops its own bond ~200 ms after sending `RESP_OK`.
-  Future<UnpairResult> unpair() async {
+  Future<UnpairResult> unpair({int? deviceId}) async {
     try {
-      return await _unpair();
+      return await _unpair(deviceId);
     } finally {
       await endLockSession(transport);
     }
   }
 
-  Future<UnpairResult> _unpair() async {
+  Future<UnpairResult> _unpair(int? deviceId) async {
     LockCredentials? paired;
     try {
-      paired = await credentialStore.load();
+      paired = deviceId == null
+          ? await credentialStore.load()
+          : await credentialStore.loadLock(deviceId);
     } on Object {
       paired = null; // Unreadable: nothing to send, just wipe it.
     }
@@ -273,7 +282,7 @@ final class PairingService {
     }
 
     try {
-      await credentialStore.forget();
+      await credentialStore.forget(paired?.deviceId ?? deviceId);
     } on Object {
       throw const ProvisioningException(
         ProvisioningFailure.storageFailed,

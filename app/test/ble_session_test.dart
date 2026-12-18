@@ -3,7 +3,12 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:smart_lock_owner/crypto/ble_frame.dart';
+import 'package:smart_lock_owner/crypto/offline_pin.dart';
+import 'package:smart_lock_owner/guests/guest_book.dart';
 import 'package:smart_lock_owner/lock/lock_client.dart';
+import 'package:smart_lock_owner/main.dart';
 import 'package:smart_lock_owner/logs/log_sync.dart';
 import 'package:smart_lock_owner/pairing/pairing_service.dart';
 import 'package:smart_lock_owner/security/credential_store.dart';
@@ -72,6 +77,9 @@ final class _Link implements LockTransport, LockLink {
     await onForgetBond?.call();
     return bondRemovable;
   }
+
+  @override
+  void useLock(String? lockId) => calls.add('use $lockId');
 }
 
 void main() {
@@ -171,5 +179,42 @@ void main() {
       expect(result.bondRemoved, isFalse);
       expect(mock.isBonded(_lockId), isTrue);
     });
+  });
+
+  testWidgets('switching between real locks points the link at the chosen '
+      'lock', (tester) async {
+    final store = CredentialStore(MemorySecretStore());
+    final a = LockCredentials(deviceId: 0x0A0A0A0A, masterSeed: _seed);
+    final b = LockCredentials(deviceId: 0x0B0B0B0B, masterSeed: _seed);
+    await store.savePairing(a, name: 'A', lockId: 'AA:AA');
+    await store.savePairing(b, name: 'B', lockId: 'BB:BB');
+    final link = _Link(MockLockTransport());
+    await tester.pumpWidget(
+      OwnerApp(
+        transport: link,
+        pinEngine: OfflinePinEngine(kPin: b.kPin),
+        deviceId: b.deviceId,
+        keys: BleKeys.derive(_seed, b.deviceId),
+        guestBook: GuestBook(kPin: b.kPin, storage: MemoryGuestStorage()),
+        credentialStore: store,
+        simulation: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.bluetooth_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('paired-0A0A0A0A')));
+    await tester.pumpAndSettle();
+    // Nhật ký syncs the new lock right away: after the switch, not before.
+    final use = link.calls.indexOf('use AA:AA');
+    expect(use, greaterThanOrEqualTo(0));
+    expect(link.calls.lastIndexOf('hello'), greaterThan(use));
+    expect(await store.activeDeviceId(), a.deviceId);
+    await tester.tap(find.byKey(const ValueKey('paired-0B0B0B0B')));
+    await tester.pumpAndSettle();
+    expect(link.calls.where((c) => c.startsWith('use')), [
+      'use AA:AA',
+      'use BB:BB',
+    ]);
   });
 }

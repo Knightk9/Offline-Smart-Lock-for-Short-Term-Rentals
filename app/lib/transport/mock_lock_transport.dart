@@ -72,6 +72,15 @@ final class MockLockTransport implements LockTransport {
       state: LockAdvertisingState.provisionedNormal,
       rssi: -68,
     ),
+    // A second lock in setup mode, so the demo can pair two locks.
+    MockLockDevice(
+      id: '24:6F:28:C4:D5:E6',
+      name: 'SmartLock-D5E6',
+      deviceId: 0x28C4D5E6,
+      oledPasskey: '275064',
+      state: LockAdvertisingState.unprovisionedSetup,
+      rssi: -61,
+    ),
   ];
 
   /// [latency] fakes the BLE round trip once per sync or command (on

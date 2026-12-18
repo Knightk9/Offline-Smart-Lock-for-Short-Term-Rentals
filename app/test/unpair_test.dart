@@ -119,7 +119,7 @@ Future<void> _pairSetupLockInUi(WidgetTester tester) async {
 }
 
 Future<void> _tapUnpair(WidgetTester tester, {required bool confirm}) async {
-  final button = find.byKey(const ValueKey('unpair'));
+  final button = find.byKey(const ValueKey('unpair-28A1B2C3'));
   await tester.ensureVisible(button);
   await tester.pumpAndSettle();
   await tester.tap(button);
@@ -143,7 +143,7 @@ void main() {
       final lock = (await service.scanLocks()).first;
       final result = await service.pairLock(lock: lock);
       expect(result.credentials.simulated, isTrue);
-      expect(await secrets.read('lock.source.v1'), 'mock');
+      expect((await CredentialStore(secrets).load())!.simulated, isTrue);
       expect('${result.credentials}', contains('simulated'));
 
       final setup = await loadAppSetup(
@@ -164,7 +164,7 @@ void main() {
         await store.savePairing(
           LockCredentials(deviceId: _setupDeviceId, masterSeed: _realSeed),
         );
-        expect(await secrets.read('lock.source.v1'), isNull);
+        expect((await store.pairedLocks()).single.simulated, isFalse);
         expect((await store.load())!.simulated, isFalse);
         final setup = await loadAppSetup(
           secrets: secrets,
@@ -201,13 +201,11 @@ void main() {
       expect(result.simulated, isTrue);
       expect(result.lockNotified, isFalse); // no CMD_UNPAIR was sent
       expect(await store.load(), isNull);
-      for (final key in [
-        'lock.master_seed.v1',
-        'lock.device_id.v1',
-        'lock.source.v1',
-      ]) {
-        expect(await secrets.read(key), isNull, reason: key);
-      }
+      expect(await store.pairedLocks(), isEmpty);
+      expect(
+        secrets.values.keys.where((k) => k.contains('master_seed')),
+        isEmpty,
+      );
       expect(await store.guestBookKey(), bookKey);
       expect(await _inSetup(mock), isTrue);
       expect(mock.isBonded(_setupLockId), isFalse);
@@ -289,11 +287,14 @@ void main() {
 
     test('secure storage refusing the delete is reported', () async {
       final secrets = _NoDeleteSecretStore();
-      await secrets.write('lock.master_seed.v1', 'AAAA');
+      final store = CredentialStore(secrets);
+      await store.savePairing(
+        LockCredentials(deviceId: _setupDeviceId, masterSeed: _realSeed),
+      );
       await expectLater(
         PairingService(
           transport: MockLockTransport(),
-          credentialStore: CredentialStore(secrets),
+          credentialStore: store,
         ).unpair(),
         throwsA(
           isA<ProvisioningException>().having(
@@ -303,6 +304,8 @@ void main() {
           ),
         ),
       );
+      // Nothing was removed: the lock is still fully paired.
+      expect((await store.load())!.deviceId, _setupDeviceId);
     });
   });
 
@@ -315,11 +318,13 @@ void main() {
       await tester.pumpWidget(_app(transport: mock, secrets: secrets));
       await tester.pumpAndSettle();
       await _openPairingTab(tester);
-      expect(find.byKey(const ValueKey('unpair')), findsNothing);
+      expect(find.byKey(const ValueKey('paired-locks')), findsNothing);
 
       await _pairSetupLockInUi(tester);
       expect(find.text('Đã ghép đôi'), findsOneWidget);
-      expect(find.byKey(const ValueKey('scan-locks')), findsNothing);
+      expect(find.byKey(const ValueKey('paired-28A1B2C3')), findsOneWidget);
+      // Another lock can still be paired.
+      expect(find.byKey(const ValueKey('scan-locks')), findsOneWidget);
 
       await _tapUnpair(tester, confirm: false);
       expect(find.text('Đã ghép đôi'), findsOneWidget);
@@ -328,7 +333,7 @@ void main() {
       await _tapUnpair(tester, confirm: true);
       expect(find.text('Chế độ demo'), findsOneWidget);
       expect(find.text('Chưa ghép đôi khóa'), findsOneWidget);
-      expect(find.byKey(const ValueKey('unpair')), findsNothing);
+      expect(find.byKey(const ValueKey('paired-locks')), findsNothing);
       // Mock pairing: no Bluetooth bond to forget.
       expect(find.byKey(const ValueKey('forget-device-hint')), findsNothing);
       expect(await CredentialStore(secrets).load(), isNull);
