@@ -28,7 +28,7 @@ final class BleTransportException implements Exception {
 /// verifying them stays in `LockClient` / `PairingService`.
 ///
 /// Not yet tried against the board.
-final class FlutterBlueLockTransport implements LockTransport {
+final class FlutterBlueLockTransport implements LockTransport, LockLink {
   FlutterBlueLockTransport({String? lockId})
     : _lockId = lockId; // ignore: prefer_initializing_formals
 
@@ -135,24 +135,28 @@ final class FlutterBlueLockTransport implements LockTransport {
   @override
   Future<Uint8List> command(Uint8List frame) => _exchange(frame);
 
+  /// Only the exchange: the caller verifies `RESP_OK` before the seed is
+  /// wiped and [forgetBond] is called (TV4 feedback §2.2).
   @override
-  Future<Uint8List> unpair(Uint8List frame) async {
-    final reply = await _exchange(frame);
-    if (!BleRespErr.isRespErr(reply)) {
-      // The lock wipes its bond; drop ours too (Android only can do this).
-      final device = _device;
-      if (Platform.isAndroid && device != null) {
-        try {
-          await device.removeBond();
-        } on Object {
-          // Best effort: the owner can still forget it in system settings.
-        }
-      }
-      await _disconnect();
-      _lockId = null;
+  Future<Uint8List> unpair(Uint8List frame) => _exchange(frame);
+
+  /// Android can remove the bond from code; iOS cannot.
+  @override
+  Future<bool> forgetBond() async {
+    final id = _lockId;
+    final device = _device ?? (id == null ? null : BluetoothDevice.fromId(id));
+    _lockId = null;
+    if (!Platform.isAndroid || device == null) return false;
+    try {
+      await device.removeBond();
+      return true;
+    } on Object {
+      return false;
     }
-    return reply;
   }
+
+  @override
+  Future<void> endSession() => _disconnect();
 
   /// Closes the link (e.g. when the app goes to the background).
   Future<void> close() => _disconnect();

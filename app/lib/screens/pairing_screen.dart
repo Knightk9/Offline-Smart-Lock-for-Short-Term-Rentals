@@ -51,6 +51,10 @@ class _PairingScreenState extends State<PairingScreen> {
   bool _pairing = false;
   bool _unpairing = false;
 
+  /// A real lock was unpaired but the phone kept its Bluetooth bond (iOS,
+  /// or the lock was out of reach): ask the owner to forget it in settings.
+  bool _forgetDeviceHint = false;
+
   static String _friendlyError(
     ProvisioningException e, {
     bool unpairing = false,
@@ -195,6 +199,7 @@ class _PairingScreenState extends State<PairingScreen> {
     if (lock == null || _pairing || _scanning) return;
     setState(() {
       _pairing = true;
+      _forgetDeviceHint = false;
       _error = null;
       _errorTitle = null;
     });
@@ -292,6 +297,7 @@ class _PairingScreenState extends State<PairingScreen> {
     final lockStillPaired = !result.simulated && !result.lockNotified;
     setState(() {
       _unpairing = false;
+      _forgetDeviceHint = !result.simulated && !result.bondRemoved;
       _result = null;
       _locks = null;
       _selected = null;
@@ -354,6 +360,10 @@ class _PairingScreenState extends State<PairingScreen> {
           errorTitle: _errorTitle,
           errorMessage: _error,
         ),
+        if (_forgetDeviceHint) ...[
+          const SizedBox(height: 16),
+          const _ForgetDeviceHint(),
+        ],
         const SizedBox(height: 16),
         if (widget.pairedDeviceId != null)
           Card(
@@ -631,6 +641,39 @@ class _MockSystemPairingDialogState extends State<_MockSystemPairingDialog> {
           child: const Text('Ghép đôi'),
         ),
       ],
+    );
+  }
+}
+
+/// After unpairing a real lock whose bond the app could not remove.
+class _ForgetDeviceHint extends StatelessWidget {
+  const _ForgetDeviceHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      key: const ValueKey('forget-device-hint'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.settings_bluetooth_rounded, color: colors.primary),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                'Vào Cài đặt Bluetooth của điện thoại, chọn khóa này rồi bấm '
+                '"Quên thiết bị". Nếu không, lần ghép đôi sau có thể bị lỗi.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

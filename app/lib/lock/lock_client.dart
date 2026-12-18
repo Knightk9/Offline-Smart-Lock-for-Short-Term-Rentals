@@ -161,15 +161,20 @@ final class LockClient {
       );
 
   /// [send] for commands answered by `RESP_OK` acknowledging [opcode].
+  /// One command is a whole exchange, so the link is closed afterwards.
   Future<LockStatus> sendForOk(int opcode, List<int> plaintext) async {
-    final reply = await send(opcode, plaintext);
-    if (reply.frame.opcode != BleOpcode.respOk) {
-      throw const LockReplyException('Expected RESP_OK');
+    try {
+      final reply = await send(opcode, plaintext);
+      if (reply.frame.opcode != BleOpcode.respOk) {
+        throw const LockReplyException('Expected RESP_OK');
+      }
+      final status = LockStatus.parse(reply.frame.plaintext);
+      if (status.ackOpcode != opcode) {
+        throw const LockReplyException('RESP_OK acknowledges another command');
+      }
+      return status;
+    } finally {
+      await endLockSession(transport);
     }
-    final status = LockStatus.parse(reply.frame.plaintext);
-    if (status.ackOpcode != opcode) {
-      throw const LockReplyException('RESP_OK acknowledges another command');
-    }
-    return status;
   }
 }

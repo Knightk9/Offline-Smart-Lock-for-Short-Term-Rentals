@@ -329,6 +329,8 @@ void main() {
       expect(find.text('Chế độ demo'), findsOneWidget);
       expect(find.text('Chưa ghép đôi khóa'), findsOneWidget);
       expect(find.byKey(const ValueKey('unpair')), findsNothing);
+      // Mock pairing: no Bluetooth bond to forget.
+      expect(find.byKey(const ValueKey('forget-device-hint')), findsNothing);
       expect(await CredentialStore(secrets).load(), isNull);
       expect(await _inSetup(mock), isTrue);
 
@@ -382,6 +384,8 @@ void main() {
       expect(find.text('Chưa báo được cho khóa'), findsOneWidget);
       expect(find.textContaining('đặt lại khóa'), findsAtLeastNWidgets(1));
       expect(find.textContaining('CMD_UNPAIR'), findsNothing);
+      // The phone could not drop its Bluetooth bond: forget it in settings.
+      expect(find.byKey(const ValueKey('forget-device-hint')), findsOneWidget);
       expect(await CredentialStore(secrets).load(), isNull);
 
       await tester.tap(find.byIcon(Icons.history_rounded));

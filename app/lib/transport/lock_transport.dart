@@ -186,6 +186,34 @@ abstract interface class LockTransport {
   Future<Uint8List> unpair(Uint8List frame);
 }
 
+/// What a transport with a real radio link adds (TV4 feedback §2, from
+/// `sl_ble_gatt.c` / `lock_fsm.c`): while BLE is connected the lock's
+/// keypad takes no PIN, and the lock drops a link idle for 15 s. So the app
+/// keeps one link for a whole exchange and hangs up as soon as it is done.
+abstract interface class LockLink {
+  /// Closes the link after a finished exchange: `CMD_HELLO` + one Mode B
+  /// command, every `CMD_GET_LOGS` page, or a pairing. The next call
+  /// connects again.
+  Future<void> endSession();
+
+  /// Removes the phone's OS bond with the lock that just acknowledged
+  /// `CMD_UNPAIR`. False when the platform cannot do it from code (iOS):
+  /// the owner then has to "Forget this device" in Bluetooth settings, or
+  /// pairing again fails (GATT 133).
+  Future<bool> forgetBond();
+}
+
+/// [LockLink.endSession] for transports that have one; never throws.
+Future<void> endLockSession(LockTransport transport) async {
+  if (transport case final LockLink link) {
+    try {
+      await link.endSession();
+    } on Object {
+      // Already gone: the lock hangs up by itself after 15 s.
+    }
+  }
+}
+
 /// RESP_NONCE, including the hash preceding the oldest available log.
 final class LockHello {
   LockHello.fromPayload(Uint8List bytes)

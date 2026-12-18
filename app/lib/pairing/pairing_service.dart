@@ -27,7 +27,11 @@ final class PairingResult {
 
 /// Outcome of [PairingService.unpair]. The phone side is always wiped.
 final class UnpairResult {
-  const UnpairResult({required this.simulated, required this.lockNotified});
+  const UnpairResult({
+    required this.simulated,
+    required this.lockNotified,
+    this.bondRemoved = false,
+  });
 
   /// The pairing was with the mock lock (no `CMD_UNPAIR` needed).
   final bool simulated;
@@ -35,6 +39,11 @@ final class UnpairResult {
   /// A real lock acknowledged `CMD_UNPAIR` with `RESP_OK`. When false for a
   /// real lock, it still holds the old seed and must be reset by hand.
   final bool lockNotified;
+
+  /// The phone's Bluetooth bond with the lock was removed from code. When
+  /// false for a real lock, the owner should forget the lock in Bluetooth
+  /// settings before pairing it again.
+  final bool bondRemoved;
 }
 
 /// Runs the owner pairing workflow: scan locks, bond at the OS level (the
@@ -75,6 +84,14 @@ final class PairingService {
   /// via an empty `CMD_PROVISION_INIT`, saves `master_seed` + `device_id`
   /// into [credentialStore], and confirms with `CMD_PROVISION_CONFIRM`.
   Future<PairingResult> pairLock({required DiscoveredLock lock}) async {
+    try {
+      return await _pairLock(lock);
+    } finally {
+      await endLockSession(transport);
+    }
+  }
+
+  Future<PairingResult> _pairLock(DiscoveredLock lock) async {
     try {
       await transport.bond(lock.id);
     } on ProvisioningException {
@@ -227,7 +244,19 @@ final class PairingService {
   /// fresh `CMD_HELLO` nonce); a mock pairing is reset on the mock instead.
   /// The seed, device id and mock flag are then always removed from secure
   /// storage, even if the lock could not be reached.
+  ///
+  /// Order (TV4 feedback §2.2): the lock's `RESP_OK` is verified first, then
+  /// the seed is wiped, then the OS bond is removed, then the link closed.
+  /// The lock drops its own bond ~200 ms after sending `RESP_OK`.
   Future<UnpairResult> unpair() async {
+    try {
+      return await _unpair();
+    } finally {
+      await endLockSession(transport);
+    }
+  }
+
+  Future<UnpairResult> _unpair() async {
     LockCredentials? paired;
     try {
       paired = await credentialStore.load();
@@ -251,7 +280,21 @@ final class PairingService {
         'Không xoá được khóa chủ khỏi bộ nhớ an toàn. Vẫn đang ghép đôi.',
       );
     }
-    return UnpairResult(simulated: simulated, lockNotified: notified);
+    var bondRemoved = false;
+    if (notified) {
+      if (transport case final LockLink link) {
+        try {
+          bondRemoved = await link.forgetBond();
+        } on Object {
+          bondRemoved = false;
+        }
+      }
+    }
+    return UnpairResult(
+      simulated: simulated,
+      lockNotified: notified,
+      bondRemoved: bondRemoved,
+    );
   }
 
   Future<bool> _sendUnpair(LockCredentials paired) async {

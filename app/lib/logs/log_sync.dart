@@ -41,7 +41,16 @@ final class LogSyncResult {
 /// the log rolled over mid-sync. Pages are read from `start_idx = 0`,
 /// advancing by `count` until `HAS_MORE` is clear, and each must echo the
 /// requested `start_idx`. The hash chain runs across page boundaries.
+/// All pages share one link, closed once the sync ends (TV4 feedback §2.1).
 Future<LogSyncResult> syncLogs(LockTransport transport, BleKeys keys) async {
+  try {
+    return await _syncLogs(transport, keys);
+  } finally {
+    await endLockSession(transport);
+  }
+}
+
+Future<LogSyncResult> _syncLogs(LockTransport transport, BleKeys keys) async {
   final client = LockClient(transport, keys);
   LockHello? first;
   late Uint8List anchor;
