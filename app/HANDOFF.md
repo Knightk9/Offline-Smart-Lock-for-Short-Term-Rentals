@@ -16,9 +16,9 @@
   - §2.2: huỷ ghép kiểm `RESP_OK` trước, rồi xoá seed, rồi xoá bond OS (`removeBond`, chỉ Android). Không xoá được bond (iOS, khóa ngoài tầm): hiện thẻ nhắc "Cài đặt Bluetooth → Quên thiết bị".
   - §2.3: đã có từ trước (MTU 247; chỉ cắt khung 2 byte khi MTU < 185).
   - §2.4: trình tự thử trên board ở mục "Bước tiếp theo".
-- Giao diện: bỏ thẻ "Chi tiết kỹ thuật" và dòng "Mã bảo mật…"; viết lại chữ cho dễ hiểu. Nhật ký phân trang "Mục 7–10 / 10". Tạo PIN: thời hạn nhập theo giờ, 1–672.
+- Giao diện: bỏ thẻ "Chi tiết kỹ thuật" và dòng "Mã bảo mật…"; viết lại chữ cho dễ hiểu. Nhật ký phân trang "Mục 7–10 / 10". Tạo PIN: thời hạn nhập theo giờ, 1–672; giờ bắt đầu nhập 3 ô giờ : phút : giây (bỏ mặt đồng hồ), kèm dòng "Khóa tính theo giờ: PIN có hiệu lực từ HH:00:00" vì Time-PIN chỉ mã hoá giờ UTC (`T = floor(s/3600)`), phút/giây không đổi mã.
 - Khóa giả có thêm `SmartLock-D5E6` (mã ghép 275064) ở chế độ cài đặt để demo ghép 2 khóa; công tắc demo `motorJammed`, `masterPinStorageFails`.
-- `flutter analyze` sạch, 191 test qua.
+- `flutter analyze` sạch, 194 test qua.
 
 ## Chạy demo
 - `cd app && flutter run --dart-define=DEMO=true` (khóa giả + nút demo). Không cờ: chỉ BLE thật.

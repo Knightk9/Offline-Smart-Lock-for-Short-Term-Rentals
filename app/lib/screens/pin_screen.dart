@@ -56,8 +56,12 @@ class _PinScreenState extends State<PinScreen> {
   int? _hours = 24;
   final _hoursField = TextEditingController(text: '24');
 
-  /// Start of the validity window, always on a whole UTC hour.
-  late int _startHour = hourFromUtc(widget.clock().toUtc());
+  /// Start day (local) from the date picker, and the time typed in the
+  /// hour : minute : second boxes. Each `_time` entry is null while its box
+  /// holds something out of range.
+  late DateTime _startDay;
+  late final List<int?> _time;
+  late final List<TextEditingController> _timeFields;
   String? _pin;
   String? _issuedTo;
   String? _nameError;
@@ -70,6 +74,17 @@ class _PinScreenState extends State<PinScreen> {
   void initState() {
     super.initState();
     widget.guestBook.addListener(_onGuestsChanged);
+    // Default: the start of the current hour, as the lock counts it.
+    final now = widget.clock().toUtc();
+    final start = DateTime.fromMillisecondsSinceEpoch(
+      hourFromUtc(now) * 3600000,
+      isUtc: true,
+    ).toLocal();
+    _startDay = DateTime(start.year, start.month, start.day);
+    _time = [start.hour, start.minute, start.second];
+    _timeFields = [
+      for (final v in _time) TextEditingController(text: _two(v!)),
+    ];
   }
 
   void _onGuestsChanged() => setState(() {});
@@ -94,11 +109,32 @@ class _PinScreenState extends State<PinScreen> {
     widget.guestBook.removeListener(_onGuestsChanged);
     _name.dispose();
     _hoursField.dispose();
+    for (final field in _timeFields) {
+      field.dispose();
+    }
     super.dispose();
   }
 
-  DateTime get _startUtc =>
-      DateTime.fromMillisecondsSinceEpoch(_startHour * 3600000, isUtc: true);
+  /// Largest value each time box accepts: hour, minute, second.
+  static const _timeMax = [23, 59, 59];
+
+  /// The hour the PIN is made for: `T = floor(unix_utc_seconds / 3600)`
+  /// (SPEC §2.2). The lock only knows whole UTC hours, so minutes and
+  /// seconds typed here move nothing unless they cross an hour. Null while a
+  /// time box is invalid.
+  int? get _startHour {
+    final [h, m, s] = _time;
+    if (h == null || m == null || s == null) return null;
+    final d = _startDay;
+    return hourFromUtc(DateTime(d.year, d.month, d.day, h, m, s).toUtc());
+  }
+
+  DateTime? get _startUtc {
+    final hour = _startHour;
+    return hour == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(hour * 3600000, isUtc: true);
+  }
 
   void _update(VoidCallback change) => setState(() {
     change();
@@ -116,11 +152,13 @@ class _PinScreenState extends State<PinScreen> {
       return;
     }
     final hours = _hours;
+    final startHour = _startHour;
+    if (startHour == null) return;
     if (_type == PinType.duration && hours == null) return;
     final durationHours = _type == PinType.duration ? hours! : 0;
     final pin = widget.engine.generateOfflinePin(
       deviceId: widget.deviceId,
-      startHourUtc: _startHour,
+      startHourUtc: startHour,
       durationHours: durationHours,
       type: _type,
     );
@@ -134,7 +172,7 @@ class _PinScreenState extends State<PinScreen> {
         guestName: name,
         pin: pin,
         type: _type,
-        startHourUtc: _startHour,
+        startHourUtc: startHour,
         durationHours: durationHours,
         issuedAt: widget.clock(),
       );
@@ -197,25 +235,25 @@ class _PinScreenState extends State<PinScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _pickStart() async {
-    final current = _startUtc.toLocal();
-    final today = widget.clock();
+  /// Picks the start day only; the time is typed in the boxes below.
+  Future<void> _pickStartDay() async {
+    final today = widget.clock().toLocal();
+    final first = DateTime(today.year, today.month, today.day);
     final date = await showDatePicker(
       context: context,
-      initialDate: current,
-      firstDate: DateTime(today.year, today.month, today.day),
+      initialDate: _startDay.isBefore(first) ? first : _startDay,
+      firstDate: first,
       lastDate: today.add(const Duration(days: 365)),
+      helpText: 'Chọn ngày bắt đầu',
     );
     if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: current.hour, minute: 0),
-      helpText: 'Chọn giờ bắt đầu',
-    );
-    if (time == null) return;
-    final local = DateTime(date.year, date.month, date.day, time.hour);
-    _update(() => _startHour = hourFromUtc(local.toUtc()));
+    _update(() => _startDay = DateTime(date.year, date.month, date.day));
   }
+
+  void _onTimeChanged(int i, String text) => _update(() {
+    final v = int.tryParse(text);
+    _time[i] = v != null && v >= 0 && v <= _timeMax[i] ? v : null;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -395,14 +433,15 @@ class _PinScreenState extends State<PinScreen> {
                   tileColor: colors.surfaceContainerLowest,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                   leading: Icon(Icons.schedule_rounded, color: colors.primary),
+                  key: const ValueKey('start-day'),
                   title: Text(
-                    'Bắt đầu',
+                    'Ngày bắt đầu',
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   subtitle: Text(
-                    _formatLocal(_startUtc),
+                    _formatDay(_startDay),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -411,7 +450,62 @@ class _PinScreenState extends State<PinScreen> {
                     Icons.edit_calendar_outlined,
                     color: colors.onSurfaceVariant,
                   ),
-                  onTap: _pickStart,
+                  onTap: _pickStartDay,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final (i, label) in const [
+                      'Giờ',
+                      'Phút',
+                      'Giây',
+                    ].indexed) ...[
+                      if (i > 0)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
+                          child: Text(':', style: theme.textTheme.titleLarge),
+                        ),
+                      Expanded(
+                        child: TextField(
+                          key: ValueKey(
+                            const [
+                              'start-hour',
+                              'start-minute',
+                              'start-second',
+                            ][i],
+                          ),
+                          controller: _timeFields[i],
+                          keyboardType: TextInputType.number,
+                          textAlign: TextAlign.center,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(2),
+                          ],
+                          decoration: InputDecoration(
+                            labelText: label,
+                            errorText: _time[i] == null
+                                ? '0–${_timeMax[i]}'
+                                : null,
+                          ),
+                          onChanged: (text) => _onTimeChanged(i, text),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _startUtc == null
+                      ? 'Nhập giờ 0–23, phút và giây 0–59'
+                      : 'Khóa tính theo giờ: PIN có hiệu lực từ '
+                            '${_formatTime(_startUtc!)}',
+                  key: const ValueKey('start-hour-note'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: _startUtc == null
+                        ? colors.error
+                        : colors.onSurfaceVariant,
+                  ),
                 ),
                 if (_type == PinType.duration) ...[
                   const SizedBox(height: 8),
@@ -456,6 +550,7 @@ class _PinScreenState extends State<PinScreen> {
           key: const ValueKey('generate-pin'),
           onPressed:
               widget.needsPairing ||
+                  _startHour == null ||
                   (_type == PinType.duration && _hours == null)
               ? null
               : _generate,
@@ -487,9 +582,13 @@ class _PinScreenState extends State<PinScreen> {
     );
   }
 
-  String _validity() => _type == PinType.duration && _hours == null
-      ? 'Nhập thời hạn từ 1 đến $_maxHours giờ'
-      : _validityOf(_type, _startUtc, _hours ?? 0);
+  String _validity() {
+    final start = _startUtc;
+    if (start == null) return 'Nhập giờ bắt đầu hợp lệ';
+    return _type == PinType.duration && _hours == null
+        ? 'Nhập thời hạn từ 1 đến $_maxHours giờ'
+        : _validityOf(_type, start, _hours ?? 0);
+  }
 
   static String _validityOf(PinType type, DateTime startUtc, int hours) {
     final start = _formatLocal(startUtc);
@@ -512,17 +611,32 @@ class _PinScreenState extends State<PinScreen> {
     return rest == 0 ? '$days ngày' : '$days ngày $rest giờ';
   }
 
-  static String _formatLocal(DateTime utc) {
-    final t = utc.toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    final offset = t.timeZoneOffset;
+  static String _two(int v) => v.toString().padLeft(2, '0');
+
+  static String _zone(DateTime local) {
+    final offset = local.timeZoneOffset;
     final sign = offset.isNegative ? '-' : '+';
     final abs = offset.abs();
-    final zone = abs.inMinutes % 60 == 0
+    return abs.inMinutes % 60 == 0
         ? 'GMT$sign${abs.inHours}'
-        : 'GMT$sign${abs.inHours}:${two(abs.inMinutes % 60)}';
-    return '${two(t.day)}/${two(t.month)}/${t.year} '
-        '${two(t.hour)}:${two(t.minute)} ($zone)';
+        : 'GMT$sign${abs.inHours}:${_two(abs.inMinutes % 60)}';
+  }
+
+  static String _formatLocal(DateTime utc) {
+    final t = utc.toLocal();
+    return '${_two(t.day)}/${_two(t.month)}/${t.year} '
+        '${_two(t.hour)}:${_two(t.minute)} (${_zone(t)})';
+  }
+
+  /// "09/12/2026 (GMT+7)".
+  static String _formatDay(DateTime local) =>
+      '${_two(local.day)}/${_two(local.month)}/${local.year} '
+      '(${_zone(local)})';
+
+  /// Local "HH:MM:SS" of a UTC instant.
+  static String _formatTime(DateTime utc) {
+    final t = utc.toLocal();
+    return '${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';
   }
 }
 
