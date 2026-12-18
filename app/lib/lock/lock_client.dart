@@ -140,6 +140,33 @@ final class LockClient {
     ),
   );
 
+  /// `CMD_UNLOCK (0x20)` payload (vector_02, `sl_ble_proto.c`): 4 bytes,
+  /// `0x01 00 00 00`; anything else is refused with `ERR_INVALID_FRAME`.
+  static Uint8List unlockPayload() => Uint8List.fromList(const [1, 0, 0, 0]);
+
+  /// Opens the bolt. The lock logs `0x01` and answers `RESP_OK` with
+  /// `lock_state = 1`; a stuck motor is refused with `ERR_MOTOR_JAM`.
+  Future<LockStatus> unlock() =>
+      sendForOk(BleOpcode.cmdUnlock, unlockPayload());
+
+  /// Length of the keypad master PIN (`SL_MASTER_PIN_LEN`).
+  static const masterPinLength = 6;
+
+  /// `CMD_CHANGE_MASTER_PIN (0x23)` payload (TV4 feedback §1.4, vector_04):
+  /// `pin_len (0x06) || 6 ASCII digits` (7 bytes).
+  static Uint8List changeMasterPinPayload(String pin) {
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(pin)) {
+      // The value is a PIN: never echo it.
+      throw ArgumentError('Master PIN must be 6 digits');
+    }
+    return Uint8List.fromList([masterPinLength, ...pin.codeUnits]);
+  }
+
+  /// Sets the keypad master PIN. The lock stores it (PBKDF2) and answers
+  /// `RESP_OK`; a failed save is refused with `ERR_STORAGE_FAIL`.
+  Future<LockStatus> changeMasterPin(String pin) =>
+      sendForOk(BleOpcode.cmdChangeMasterPin, changeMasterPinPayload(pin));
+
   /// `CMD_BLACKLIST_PIN (0x24)` payload (SPEC §3.3, vector_04):
   /// `pin_hash[8B] || expire_hour_utc u32LE` (12 bytes).
   static Uint8List blacklistPinPayload(List<int> pinHash8, int expireHourUtc) {

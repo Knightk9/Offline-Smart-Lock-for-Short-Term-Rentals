@@ -43,6 +43,14 @@ String _chip(WidgetTester tester) =>
     tester.widget<Text>(find.byKey(const ValueKey('lock-chip'))).data!;
 
 Future<void> _tap(WidgetTester tester, Finder f) async {
+  // Lazily built lists: scroll until the widget exists.
+  if (f.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      f,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  }
   await tester.ensureVisible(f);
   await tester.pumpAndSettle();
   await tester.tap(f);
@@ -53,6 +61,13 @@ Future<void> _pair(WidgetTester tester, String lockId, String passkey) async {
   await _tap(tester, find.byKey(const ValueKey('scan-locks')));
   await _tap(tester, find.byKey(ValueKey('lock-$lockId')));
   final submit = find.byKey(const ValueKey('pair-submit'));
+  if (submit.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      submit,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  }
   await tester.ensureVisible(submit);
   await tester.pumpAndSettle();
   await tester.tap(submit);
@@ -189,5 +204,114 @@ void main() {
       (await CredentialStore(secrets).pairedLocks()).single.name,
       'SmartLock-B2C3',
     );
+  });
+
+  group('Điều khiển khóa', () {
+    testWidgets('hidden until a lock is paired', (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(_app(MockLockTransport(), MemorySecretStore()));
+      await tester.pumpAndSettle();
+      await _openLocks(tester);
+      expect(find.byKey(const ValueKey('lock-controls')), findsNothing);
+    });
+
+    testWidgets('Mở khóa asks first; cancel sends nothing; a stuck motor is '
+        'explained', (tester) async {
+      _phone(tester);
+      final mock = MockLockTransport();
+      await tester.pumpWidget(_app(mock, MemorySecretStore()));
+      await tester.pumpAndSettle();
+      await _openLocks(tester);
+      await _pair(tester, _lockA, '482915');
+      expect(find.text('Điều khiển SmartLock-B2C3'), findsOneWidget);
+
+      await _tap(tester, find.byKey(const ValueKey('unlock')));
+      expect(find.text('Mở SmartLock-B2C3?'), findsOneWidget);
+      await _tap(tester, find.byKey(const ValueKey('unlock-cancel')));
+      expect(mock.unlockCount, 0);
+
+      await _tap(tester, find.byKey(const ValueKey('unlock')));
+      await _tap(tester, find.byKey(const ValueKey('unlock-confirm')));
+      expect(mock.unlockCount, 1);
+      expect(find.text('Đã mở SmartLock-B2C3.'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+
+      mock.motorJammed = true;
+      await _tap(tester, find.byKey(const ValueKey('unlock')));
+      await _tap(tester, find.byKey(const ValueKey('unlock-confirm')));
+      expect(mock.unlockCount, 1);
+      expect(find.textContaining('Chốt cửa bị kẹt'), findsOneWidget);
+      expect(find.textContaining('MOTOR'), findsNothing);
+    });
+
+    testWidgets('Đổi PIN chủ needs the same 6 digits twice, then sends '
+        'them', (tester) async {
+      _phone(tester);
+      final mock = MockLockTransport();
+      await tester.pumpWidget(_app(mock, MemorySecretStore()));
+      await tester.pumpAndSettle();
+      await _openLocks(tester);
+      await _pair(tester, _lockA, '482915');
+
+      final save = find.byKey(const ValueKey('master-pin-save'));
+      bool saveEnabled() => tester.widget<FilledButton>(save).onPressed != null;
+
+      await _tap(tester, find.byKey(const ValueKey('change-master-pin')));
+      expect(find.text('Đổi PIN chủ?'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('master-pin-new')),
+        '65432',
+      );
+      await tester.pump();
+      expect(saveEnabled(), isFalse);
+      await tester.enterText(
+        find.byKey(const ValueKey('master-pin-new')),
+        '654321',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('master-pin-repeat')),
+        '654320',
+      );
+      await tester.pump();
+      expect(find.text('Hai lần nhập chưa giống nhau'), findsOneWidget);
+      expect(saveEnabled(), isFalse);
+
+      // Cancel: nothing is sent.
+      await _tap(tester, find.byKey(const ValueKey('master-pin-cancel')));
+      expect(mock.masterPin, isNull);
+
+      await _tap(tester, find.byKey(const ValueKey('change-master-pin')));
+      await tester.enterText(
+        find.byKey(const ValueKey('master-pin-new')),
+        '654321',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('master-pin-repeat')),
+        '654321',
+      );
+      await tester.pump();
+      expect(saveEnabled(), isTrue);
+      await _tap(tester, save);
+      expect(mock.masterPin, '654321');
+      expect(find.text('Đã đổi PIN chủ của SmartLock-B2C3.'), findsOneWidget);
+      // The PIN is not shown anywhere once sent.
+      expect(find.textContaining('654321'), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+
+      mock.masterPinStorageFails = true;
+      await _tap(tester, find.byKey(const ValueKey('change-master-pin')));
+      await tester.enterText(
+        find.byKey(const ValueKey('master-pin-new')),
+        '111111',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('master-pin-repeat')),
+        '111111',
+      );
+      await tester.pump();
+      await _tap(tester, save);
+      expect(mock.masterPin, '654321');
+      expect(find.textContaining('PIN chủ cũ vẫn dùng được'), findsOneWidget);
+    });
   });
 }

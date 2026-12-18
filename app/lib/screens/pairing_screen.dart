@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../demo_mode.dart';
+import '../lock/lock_client.dart';
 import '../pairing/pairing_service.dart';
 import '../security/credential_store.dart';
 import '../transport/lock_transport.dart';
@@ -23,6 +24,8 @@ class PairingScreen extends StatefulWidget {
     this.onSelect,
     this.onRename,
     this.onUnpair,
+    this.onUnlock,
+    this.onChangeMasterPin,
   });
 
   final LockTransport transport;
@@ -48,6 +51,12 @@ class PairingScreen extends StatefulWidget {
   /// the screen calls [PairingService.unpair] itself.
   final Future<UnpairResult> Function(int deviceId)? onUnpair;
 
+  /// `CMD_UNLOCK` to the lock in use. Null hides the button.
+  final Future<LockStatus> Function()? onUnlock;
+
+  /// `CMD_CHANGE_MASTER_PIN` to the lock in use. Null hides the button.
+  final Future<LockStatus> Function(String pin)? onChangeMasterPin;
+
   @override
   State<PairingScreen> createState() => _PairingScreenState();
 }
@@ -65,6 +74,29 @@ class _PairingScreenState extends State<PairingScreen> {
 
   /// The lock being unpaired, if any.
   int? _unpairing;
+
+  bool _unlocking = false;
+  bool _changingPin = false;
+
+  bool get _busy =>
+      _unpairing != null || _pairing || _unlocking || _changingPin;
+
+  /// What the owner reads when an owner command fails.
+  static String _commandError(Object e, {required bool unlock}) {
+    final code = e is LockCommandException ? e.code : null;
+    return switch (code) {
+      BleErrorCode.motorJam when unlock =>
+        'Chốt cửa bị kẹt nên khóa chưa mở. Hãy kiểm tra cửa rồi thử lại.',
+      BleErrorCode.storageFail when !unlock =>
+        'Khóa chưa lưu được PIN chủ mới. PIN chủ cũ vẫn dùng được.',
+      BleErrorCode.rateLimited =>
+        'Khóa đang tạm ngừng nhận lệnh. Hãy đợi vài phút rồi thử lại.',
+      _ =>
+        unlock
+            ? 'Không mở được khóa. Hãy đứng gần cửa rồi thử lại.'
+            : 'Không đổi được PIN chủ. Hãy đứng gần cửa rồi thử lại.',
+    };
+  }
 
   /// A real lock was unpaired but the phone kept its Bluetooth bond (iOS,
   /// or the lock was out of reach): ask the owner to forget it in settings.
@@ -270,6 +302,68 @@ class _PairingScreenState extends State<PairingScreen> {
     _toast('Đang dùng ${lock.name}.');
   }
 
+  Future<void> _unlock(PairedLock lock) async {
+    final onUnlock = widget.onUnlock;
+    if (onUnlock == null || _busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('unlock-dialog'),
+        icon: const Icon(Icons.lock_open_rounded),
+        title: Text('Mở ${lock.name}?'),
+        content: const Text(
+          'Cửa sẽ mở ngay khi khóa nhận lệnh. Chỉ mở khi bạn đang ở cửa '
+          'hoặc biết rõ ai đang đứng đó.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('unlock-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Huỷ'),
+          ),
+          FilledButton(
+            key: const ValueKey('unlock-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Mở khóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _unlocking = true);
+    try {
+      await onUnlock();
+      if (!mounted) return;
+      _toast('Đã mở ${lock.name}.');
+    } on Object catch (e) {
+      if (!mounted) return;
+      _toast(_commandError(e, unlock: true), error: true);
+    } finally {
+      if (mounted) setState(() => _unlocking = false);
+    }
+  }
+
+  Future<void> _changeMasterPin(PairedLock lock) async {
+    final onChange = widget.onChangeMasterPin;
+    if (onChange == null || _busy) return;
+    final pin = await showDialog<String>(
+      context: context,
+      builder: (_) => _MasterPinDialog(lockName: lock.name),
+    );
+    if (pin == null || !mounted) return;
+    setState(() => _changingPin = true);
+    try {
+      await onChange(pin);
+      if (!mounted) return;
+      _toast('Đã đổi PIN chủ của ${lock.name}.');
+    } on Object catch (e) {
+      if (!mounted) return;
+      _toast(_commandError(e, unlock: false), error: true);
+    } finally {
+      if (mounted) setState(() => _changingPin = false);
+    }
+  }
+
   Future<void> _rename(PairedLock lock) async {
     final name = await showDialog<String>(
       context: context,
@@ -398,10 +492,11 @@ class _PairingScreenState extends State<PairingScreen> {
       for (final l in paired)
         if (l.lockId != null) l.lockId!,
     };
-    String? activeName;
+    PairedLock? activeLock;
     for (final l in paired) {
-      if (l.deviceId == widget.activeDeviceId) activeName = l.name;
+      if (l.deviceId == widget.activeDeviceId) activeLock = l;
     }
+    final activeName = activeLock?.name;
 
     return ListView(
       controller: _scroll,
@@ -467,7 +562,7 @@ class _PairingScreenState extends State<PairingScreen> {
                       lock: paired[i],
                       active: paired[i].deviceId == widget.activeDeviceId,
                       unpairing: _unpairing == paired[i].deviceId,
-                      busy: _unpairing != null || _pairing,
+                      busy: _busy,
                       onSelect: () => _select(paired[i]),
                       onRename: () => _rename(paired[i]),
                       onUnpair: () => _unpair(paired[i]),
@@ -478,6 +573,22 @@ class _PairingScreenState extends State<PairingScreen> {
             ),
           ),
           const SizedBox(height: 16),
+          if (activeLock != null &&
+              (widget.onUnlock != null ||
+                  widget.onChangeMasterPin != null)) ...[
+            _LockControlsCard(
+              lockName: activeLock.name,
+              unlocking: _unlocking,
+              changingPin: _changingPin,
+              onUnlock: widget.onUnlock == null || _busy
+                  ? null
+                  : () => _unlock(activeLock!),
+              onChangeMasterPin: widget.onChangeMasterPin == null || _busy
+                  ? null
+                  : () => _changeMasterPin(activeLock!),
+            ),
+            const SizedBox(height: 16),
+          ],
         ],
         Card(
           child: Padding(
@@ -1081,6 +1192,177 @@ class _RenameDialogState extends State<_RenameDialog> {
           key: const ValueKey('rename-save'),
           onPressed: _clean.isEmpty ? null : _save,
           child: const Text('Lưu'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Owner commands for the lock in use: open the door, change the keypad
+/// master PIN. Each asks for confirmation first.
+class _LockControlsCard extends StatelessWidget {
+  const _LockControlsCard({
+    required this.lockName,
+    required this.unlocking,
+    required this.changingPin,
+    required this.onUnlock,
+    required this.onChangeMasterPin,
+  });
+
+  final String lockName;
+  final bool unlocking;
+  final bool changingPin;
+  final VoidCallback? onUnlock;
+  final VoidCallback? onChangeMasterPin;
+
+  static const _progress = SizedBox.square(
+    dimension: 16,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      key: const ValueKey('lock-controls'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Điều khiển $lockName',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Cần đứng gần khóa để điện thoại kết nối được.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              key: const ValueKey('unlock'),
+              onPressed: unlocking ? null : onUnlock,
+              icon: unlocking ? _progress : const Icon(Icons.lock_open_rounded),
+              label: Text(unlocking ? 'Đang mở khóa…' : 'Mở khóa'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey('change-master-pin'),
+              onPressed: changingPin ? null : onChangeMasterPin,
+              icon: changingPin ? _progress : const Icon(Icons.pin_rounded),
+              label: Text(changingPin ? 'Đang đổi PIN chủ…' : 'Đổi PIN chủ'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Asks twice for a new 6-digit master PIN and confirms before sending.
+class _MasterPinDialog extends StatefulWidget {
+  const _MasterPinDialog({required this.lockName});
+
+  final String lockName;
+
+  @override
+  State<_MasterPinDialog> createState() => _MasterPinDialogState();
+}
+
+class _MasterPinDialogState extends State<_MasterPinDialog> {
+  final _pin = TextEditingController();
+  final _repeat = TextEditingController();
+
+  @override
+  void dispose() {
+    _pin.dispose();
+    _repeat.dispose();
+    super.dispose();
+  }
+
+  static const _len = LockClient.masterPinLength;
+
+  bool get _full => _pin.text.length == _len;
+  bool get _mismatch =>
+      _repeat.text.length == _len && _repeat.text != _pin.text;
+  bool get _ready => _full && _repeat.text == _pin.text;
+
+  void _save() {
+    if (_ready) Navigator.of(context).pop(_pin.text);
+  }
+
+  InputDecoration _decoration(String label, {String? error}) =>
+      InputDecoration(labelText: label, counterText: '', errorText: error);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final digits = [FilteringTextInputFormatter.digitsOnly];
+    return AlertDialog(
+      key: const ValueKey('master-pin-dialog'),
+      icon: const Icon(Icons.pin_rounded),
+      title: const Text('Đổi PIN chủ?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'PIN chủ mở được ${widget.lockName} bất cứ lúc nào. Sau khi đổi, '
+              'PIN chủ cũ không dùng được nữa. Mã PIN của khách không đổi.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('master-pin-new'),
+              controller: _pin,
+              autofocus: true,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: _len,
+              inputFormatters: digits,
+              decoration: _decoration('PIN chủ mới (6 số)'),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('master-pin-repeat'),
+              controller: _repeat,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: _len,
+              inputFormatters: digits,
+              decoration: _decoration(
+                'Nhập lại PIN chủ mới',
+                error: _mismatch ? 'Hai lần nhập chưa giống nhau' : null,
+              ),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _save(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('master-pin-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Huỷ'),
+        ),
+        FilledButton(
+          key: const ValueKey('master-pin-save'),
+          onPressed: _ready ? _save : null,
+          child: const Text('Đổi PIN chủ'),
         ),
       ],
     );

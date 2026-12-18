@@ -5,6 +5,7 @@ import 'crypto/ble_frame.dart';
 import 'crypto/offline_pin.dart';
 import 'demo_mode.dart';
 import 'guests/guest_book.dart';
+import 'lock/lock_client.dart';
 import 'pairing/pairing_service.dart';
 import 'screens/log_screen.dart';
 import 'screens/pairing_screen.dart';
@@ -328,6 +329,11 @@ class _HomeState extends State<_Home> {
     await _reloadLocks();
   }
 
+  Future<LockStatus> _unlock() => LockClient(_transport, _keys).unlock();
+
+  Future<LockStatus> _changeMasterPin(String pin) =>
+      LockClient(_transport, _keys).changeMasterPin(pin);
+
   Future<void> _select(int deviceId) async {
     if (deviceId != _activeId) await _activate(deviceId);
   }
@@ -430,6 +436,8 @@ class _HomeState extends State<_Home> {
                   onSelect: _select,
                   onRename: _rename,
                   onUnpair: _unpair,
+                  onUnlock: _simulation ? null : _unlock,
+                  onChangeMasterPin: _simulation ? null : _changeMasterPin,
                 ),
               ],
             ),

@@ -307,6 +307,22 @@ final class MockLockTransport implements LockTransport {
   /// Mock bolt state (`0` locked, `1` unlocked) reported in `RESP_OK`.
   int lockState = 0;
 
+  /// Demo: the motor is stuck, so `CMD_UNLOCK` is refused with
+  /// `ERR_MOTOR_JAM` (the firmware's unlock callback failing).
+  bool motorJammed = false;
+
+  /// Demo: saving the master PIN fails (`ERR_STORAGE_FAIL`).
+  bool masterPinStorageFails = false;
+
+  /// The keypad master PIN last set by `CMD_CHANGE_MASTER_PIN`; null until
+  /// the owner sets one. Mock only.
+  String? get masterPin => _masterPin;
+  String? _masterPin;
+
+  /// `CMD_UNLOCK` accepted so far.
+  int get unlockCount => _unlockCount;
+  int _unlockCount = 0;
+
   /// The mock RTC: host time plus the offset set by `CMD_SYNC_TIME`.
   Duration _clockSkew = Duration.zero;
   int get clockUtc =>
@@ -510,6 +526,40 @@ final class MockLockTransport implements LockTransport {
           at: DateTime.fromMillisecondsSinceEpoch(clockUtc * 1000, isUtc: true),
         );
         return _respOk(codec, nonce, BleOpcode.cmdBlacklistPin);
+      case BleOpcode.cmdUnlock:
+        // Firmware: exactly 01 00 00 00, else INVALID_FRAME; a failed
+        // actuation is MOTOR_JAM. On success lock_state = 1 in RESP_OK and
+        // log 0x01 BLE_UNLOCK with short_id = batt_mv u16LE || 00 00.
+        if (pt.length != 4 || pt[0] != 0x01) {
+          return _respErr(opcode, BleErrorCode.invalidFrame);
+        }
+        if (motorJammed) return _respErr(opcode, BleErrorCode.motorJam);
+        _unlockCount++;
+        lockState = 1;
+        final shortId = Uint8List(4);
+        ByteData.sublistView(shortId).setUint16(0, batteryMv, Endian.little);
+        _appendRecord(
+          0x01,
+          0,
+          shortId,
+          at: DateTime.fromMillisecondsSinceEpoch(clockUtc * 1000, isUtc: true),
+        );
+        final reply = _respOk(codec, nonce, BleOpcode.cmdUnlock);
+        lockState = 0; // The mock bolt relocks by itself once reported.
+        return reply;
+      case BleOpcode.cmdChangeMasterPin:
+        // Firmware: pin_len (6) || 6 ASCII digits, else INVALID_FRAME; a
+        // failed save is STORAGE_FAIL. No log record.
+        if (pt.length != 7 ||
+            pt[0] != 6 ||
+            pt.skip(1).any((c) => c < 0x30 || c > 0x39)) {
+          return _respErr(opcode, BleErrorCode.invalidFrame);
+        }
+        if (masterPinStorageFails) {
+          return _respErr(opcode, BleErrorCode.storageFail);
+        }
+        _masterPin = String.fromCharCodes(pt.skip(1));
+        return _respOk(codec, nonce, BleOpcode.cmdChangeMasterPin);
       default:
         return _respErr(opcode, BleErrorCode.invalidFrame);
     }
