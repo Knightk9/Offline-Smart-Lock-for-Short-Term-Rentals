@@ -187,10 +187,9 @@ void main() {
     await tester.pumpWidget(_app(MockLockTransport()));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('duration')));
+    await tester.enterText(find.byKey(const ValueKey('duration')), '672');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('4 tuần').last);
-    await tester.pumpAndSettle();
+    expect(find.text('28 ngày · tối đa 672 giờ'), findsOneWidget);
     await _generate(tester);
     await tester.pumpAndSettle();
     expect(find.text('150 759 067'), findsOneWidget); // 672 h
@@ -212,6 +211,52 @@ void main() {
       find.descendant(
         of: find.byKey(const ValueKey('pin-hero')),
         matching: find.textContaining('Không hết hạn'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('duration is typed in hours, 1 to 672', (tester) async {
+    tester.view.physicalSize = const Size(360, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(_app(MockLockTransport()));
+    await tester.pumpAndSettle();
+
+    final field = find.byKey(const ValueKey('duration'));
+    FilledButton button() => tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.byIcon(Icons.password_rounded),
+        matching: find.byWidgetPredicate((w) => w is FilledButton),
+      ),
+    );
+
+    for (final bad in ['0', '673', '']) {
+      await tester.enterText(field, bad);
+      await tester.pumpAndSettle();
+      expect(find.text('Nhập số giờ từ 1 đến 672'), findsOneWidget, reason: bad);
+      expect(button().onPressed, isNull, reason: bad);
+    }
+    // Digits only, at most three of them.
+    await tester.enterText(field, '12a34');
+    await tester.pumpAndSettle();
+    expect(find.text('123'), findsOneWidget);
+
+    await tester.enterText(field, '1');
+    await tester.pumpAndSettle();
+    expect(find.text('1 giờ · tối đa 672 giờ'), findsOneWidget);
+    expect(button().onPressed, isNotNull);
+
+    await tester.enterText(field, '36');
+    await tester.pumpAndSettle();
+    expect(find.text('1 ngày 12 giờ · tối đa 672 giờ'), findsOneWidget);
+    await _generate(tester);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pin-hero')),
+        matching: find.textContaining('PIN Có thời hạn'),
       ),
       findsOneWidget,
     );

@@ -47,10 +47,14 @@ class _PinScreenState extends State<PinScreen> {
     PinType.oneTime: 'Một lần',
     PinType.permanent: 'Vĩnh viễn',
   };
-  static const _durations = [1, 4, 12, 24, 48, 72, 168, 336, 672];
+  static const _maxHours = OfflinePinEngine.maxDurationHours;
 
   PinType _type = PinType.duration;
-  int _hours = 24;
+
+  /// Validity in whole hours, `1..672` (SPEC §2.2); null while the field
+  /// holds something else.
+  int? _hours = 24;
+  final _hoursField = TextEditingController(text: '24');
 
   /// Start of the validity window, always on a whole UTC hour.
   late int _startHour = hourFromUtc(widget.clock().toUtc());
@@ -89,6 +93,7 @@ class _PinScreenState extends State<PinScreen> {
   void dispose() {
     widget.guestBook.removeListener(_onGuestsChanged);
     _name.dispose();
+    _hoursField.dispose();
     super.dispose();
   }
 
@@ -110,7 +115,9 @@ class _PinScreenState extends State<PinScreen> {
       setState(() => _nameError = 'Nhập tên khách trước khi tạo PIN');
       return;
     }
-    final durationHours = _type == PinType.duration ? _hours : 0;
+    final hours = _hours;
+    if (_type == PinType.duration && hours == null) return;
+    final durationHours = _type == PinType.duration ? hours! : 0;
     final pin = widget.engine.generateOfflinePin(
       deviceId: widget.deviceId,
       startHourUtc: _startHour,
@@ -408,24 +415,32 @@ class _PinScreenState extends State<PinScreen> {
                 ),
                 if (_type == PinType.duration) ...[
                   const SizedBox(height: 8),
-                  DropdownButtonFormField<int>(
+                  TextField(
                     key: const ValueKey('duration'),
-                    initialValue: _hours,
+                    controller: _hoursField,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(3),
+                    ],
                     decoration: InputDecoration(
-                      labelText: 'Thời lượng',
+                      labelText: 'Thời hạn',
+                      suffixText: 'giờ',
+                      helperText: _hours == null
+                          ? null
+                          : '${_durationLabel(_hours!)} · tối đa $_maxHours giờ',
+                      errorText: _hours == null
+                          ? 'Nhập số giờ từ 1 đến $_maxHours'
+                          : null,
                       prefixIcon: Icon(
                         Icons.timelapse_rounded,
                         color: colors.primary,
                       ),
                     ),
-                    items: [
-                      for (final h in _durations)
-                        DropdownMenuItem(
-                          value: h,
-                          child: Text(_durationLabel(h)),
-                        ),
-                    ],
-                    onChanged: (h) => _update(() => _hours = h ?? _hours),
+                    onChanged: (text) => _update(() {
+                      final h = int.tryParse(text);
+                      _hours = h != null && h >= 1 && h <= _maxHours ? h : null;
+                    }),
                   ),
                 ],
               ],
@@ -439,7 +454,11 @@ class _PinScreenState extends State<PinScreen> {
         const SizedBox(height: 16),
         FilledButton.icon(
           key: const ValueKey('generate-pin'),
-          onPressed: widget.needsPairing ? null : _generate,
+          onPressed:
+              widget.needsPairing ||
+                  (_type == PinType.duration && _hours == null)
+              ? null
+              : _generate,
           icon: const Icon(Icons.password_rounded),
           label: const Text('Tạo PIN'),
         ),
@@ -468,7 +487,9 @@ class _PinScreenState extends State<PinScreen> {
     );
   }
 
-  String _validity() => _validityOf(_type, _startUtc, _hours);
+  String _validity() => _type == PinType.duration && _hours == null
+      ? 'Nhập thời hạn từ 1 đến $_maxHours giờ'
+      : _validityOf(_type, _startUtc, _hours ?? 0);
 
   static String _validityOf(PinType type, DateTime startUtc, int hours) {
     final start = _formatLocal(startUtc);
@@ -483,10 +504,12 @@ class _PinScreenState extends State<PinScreen> {
   static String _group(String pin) =>
       '${pin.substring(0, 3)} ${pin.substring(3, 6)} ${pin.substring(6)}';
 
+  /// "36 giờ" → "1 ngày 12 giờ"; under a day it stays in hours.
   static String _durationLabel(int hours) {
     if (hours < 24) return '$hours giờ';
     final days = hours ~/ 24;
-    return days == 7 ? '1 tuần' : (days == 28 ? '4 tuần' : '$days ngày');
+    final rest = hours % 24;
+    return rest == 0 ? '$days ngày' : '$days ngày $rest giờ';
   }
 
   static String _formatLocal(DateTime utc) {
