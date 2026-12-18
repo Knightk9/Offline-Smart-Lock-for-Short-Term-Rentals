@@ -109,7 +109,7 @@ void main() {
     expect(find.text('Đang cập nhật…'), findsOneWidget);
     expect(_syncButton(tester).onPressed, isNull);
     // The old records stay visible while syncing.
-    expect(find.text('1–6 / 8'), findsOneWidget);
+    expect(find.text('Mục 1–6 / 8'), findsOneWidget);
 
     // A second tap while busy does not start another sync.
     await tester.tap(find.byTooltip('Cập nhật'), warnIfMissed: false);
@@ -153,7 +153,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('1–6 / 8'), findsOneWidget);
+    expect(find.text('Mục 1–6 / 8'), findsOneWidget);
     expect(_syncButton(tester).onPressed, isNotNull);
   });
 

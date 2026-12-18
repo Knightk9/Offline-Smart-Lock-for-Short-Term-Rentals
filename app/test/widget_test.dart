@@ -58,7 +58,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Nhập sai PIN'), findsOneWidget);
-    expect(find.text('1–6 / 8'), findsOneWidget);
+    expect(find.text('Mục 1–6 / 8'), findsOneWidget);
     expect(find.text('Nhật ký nguyên vẹn'), findsOneWidget);
     // Newest first: page 1 holds records 7..2, top to bottom.
     expect(
@@ -71,11 +71,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(next);
     await tester.pumpAndSettle();
-    expect(find.text('7–8 / 8'), findsOneWidget);
+    expect(find.text('Mục 7–8 / 8'), findsOneWidget);
     expect(find.text('Nhập sai PIN'), findsNothing);
     await tester.tap(find.byTooltip('Trang trước'));
     await tester.pumpAndSettle();
-    expect(find.text('1–6 / 8'), findsOneWidget);
+    expect(find.text('Mục 1–6 / 8'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.dialpad_rounded));
     await tester.pumpAndSettle();
@@ -163,7 +163,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nhật ký đã bị sửa'), findsOneWidget);
     // Record 20 of 0..49 is row 30 when newest comes first.
-    expect(find.text('25–30 / 50'), findsOneWidget);
+    expect(find.text('Mục 25–30 / 50'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('log-20')),
@@ -336,7 +336,7 @@ void main() {
     await tester.tap(find.text('Thử khách mở khóa'));
     await tester.pumpAndSettle();
     // The new record is on top of page 1, stamped with the current time.
-    expect(find.text('1–6 / 9'), findsOneWidget);
+    expect(find.text('Mục 1–6 / 9'), findsOneWidget);
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('log-8'))).dy,
       lessThan(tester.getTopLeft(find.byKey(const ValueKey('log-7'))).dy),

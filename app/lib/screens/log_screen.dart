@@ -437,7 +437,7 @@ class _LogScreenState extends State<LogScreen> {
                     icon: const Icon(Icons.chevron_left),
                   ),
                   Text(
-                    '${start + 1}–$end / ${records.length}',
+                    'Mục ${start + 1}–$end / ${records.length}',
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                       fontFeatures: const [FontFeature.tabularFigures()],
