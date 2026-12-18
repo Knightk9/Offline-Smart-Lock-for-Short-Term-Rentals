@@ -8,7 +8,6 @@ import '../logs/log_events.dart';
 import '../logs/log_sync.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
-import 'technical_details_card.dart';
 
 class LogScreen extends StatefulWidget {
   const LogScreen({
@@ -157,7 +156,7 @@ class _LogScreenState extends State<LogScreen> {
       });
       if (announce || _result != null) {
         _toast(
-          'Cập nhật thất bại. Hãy đứng gần khóa rồi thử lại.',
+          'Chưa cập nhật được. Hãy đứng gần khóa rồi thử lại.',
           error: true,
         );
       }
@@ -213,9 +212,6 @@ class _LogScreenState extends State<LogScreen> {
     return 'Đã cập nhật ${result.records.length} mục lúc '
         '${two(at.hour)}:${two(at.minute)}';
   }
-
-  static String _hex(List<int> bytes) =>
-      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
   /// The mock lock, only in a DEMO build: demo buttons show only then.
   MockLockTransport? get _mock {
@@ -417,32 +413,6 @@ class _LogScreenState extends State<LogScreen> {
                 busy: _syncingTime,
                 onSyncTime: _syncing || _syncingTime ? null : _syncTime,
               ),
-              const SizedBox(height: 16),
-              TechnicalDetailsCard(
-                tileKey: const ValueKey('log-tech-details'),
-                entries: [
-                  (
-                    label: 'Lệnh giao tiếp',
-                    value: 'CMD_HELLO → RESP_NONCE, CMD_GET_LOGS → RESP_LOGS',
-                  ),
-                  (
-                    label: 'Chuỗi hash gốc (anchor_chain_hash)',
-                    value: _hex(result.anchorChainHash),
-                  ),
-                  if (records.isNotEmpty)
-                    (
-                      label: 'Chuỗi hash mới nhất',
-                      value: _hex(records.last.chainHash),
-                    ),
-                  (
-                    label: 'Kiểm tra chuỗi hash',
-                    value: result.isValid
-                        ? 'Nguyên vẹn (${records.length} bản ghi)'
-                        : 'Sai chuỗi hash tại ${result.brokenIndexes.length} bản ghi '
-                              '(${result.brokenIndexes.map((i) => '#${records[i].logId}').join(', ')})',
-                  ),
-                ],
-              ),
             ],
           ),
         ),
@@ -529,7 +499,7 @@ class _VerifyBanner extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    ok ? 'Nhật ký nguyên vẹn' : 'Phát hiện sửa đổi',
+                    ok ? 'Nhật ký nguyên vẹn' : 'Nhật ký đã bị sửa',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                       color: fg,
@@ -537,7 +507,7 @@ class _VerifyBanner extends StatelessWidget {
                   ),
                   Text(
                     ok
-                        ? '${result.records.length} mục · chưa bị chỉnh sửa'
+                        ? '${result.records.length} mục, không có dấu hiệu bị sửa'
                         : '$count mục có dấu hiệu bị chỉnh sửa',
                     style: theme.textTheme.bodySmall?.copyWith(color: fg),
                   ),
@@ -579,7 +549,7 @@ class _NeedsPairing extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Nhật ký được đọc từ khóa đã ghép đôi với điện thoại này.',
+                  'Sau khi ghép đôi, lịch sử ra vào của khóa sẽ hiện ở đây.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: colors.onSurfaceVariant,
@@ -712,7 +682,7 @@ class _LockStatusCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  'Bấm "Đồng bộ giờ" để chỉnh giờ cho khóa và xem pin.',
+                  'Bấm "Đồng bộ giờ" để chỉnh giờ cho khóa và xem mức pin.',
                   style: muted,
                 ),
               )

@@ -679,6 +679,8 @@ void main() {
         expect(find.textContaining('482 915'), findsOneWidget);
 
         Future<void> submitPasskey(String code) async {
+          // Let an earlier error SnackBar close so it does not cover the button.
+          await tester.pumpAndSettle(const Duration(seconds: 5));
           final submit = find.byKey(const ValueKey('pair-submit'));
           await tester.ensureVisible(submit);
           await tester.pumpAndSettle();
@@ -707,17 +709,11 @@ void main() {
         expect(find.text('Đã ghép đôi'), findsOneWidget);
         expect(find.text('Chế độ demo'), findsNothing);
 
-        // Technical details are hidden until expanded.
+        // No technical details on screen: no device id, MAC or RSSI.
         expect(find.textContaining('0x28A1B2C3'), findsNothing);
-        final techTile = find.byKey(const ValueKey('pairing-tech-details'));
-        await tester.ensureVisible(techTile);
-        await tester.pumpAndSettle();
-        await tester.tap(techTile);
-        await tester.pumpAndSettle();
-        expect(find.textContaining('0x28A1B2C3'), findsOneWidget);
-        expect(find.textContaining('RESP_PROVISION_SEED'), findsOneWidget);
-        expect(find.textContaining('24:6F:28:A1:B2:C3'), findsOneWidget);
-        expect(find.textContaining('-48 dBm'), findsOneWidget);
+        expect(find.textContaining('RESP_PROVISION_SEED'), findsNothing);
+        expect(find.textContaining('24:6F:28:A1:B2:C3'), findsNothing);
+        expect(find.textContaining('dBm'), findsNothing);
 
         // Verify seed is saved in secure storage and NEVER shown in UI.
         final saved = await CredentialStore(secrets).load();
@@ -833,20 +829,7 @@ void main() {
         expect(find.text('Chế độ demo'), findsOneWidget);
         expect(await CredentialStore(secrets).load(), isNull);
 
-        // Technical details carry the raw command error once expanded.
-        await tester.pumpAndSettle(const Duration(seconds: 5));
-        final techTile = find.byKey(const ValueKey('pairing-tech-details'));
-        await tester.scrollUntilVisible(
-          techTile,
-          100,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.tap(techTile);
-        await tester.pumpAndSettle();
-        expect(
-          find.textContaining('CMD_PROVISION_CONFIRM'),
-          findsAtLeastNWidgets(1),
-        );
+        expect(find.textContaining('Chi tiết kỹ thuật'), findsNothing);
       },
     );
 

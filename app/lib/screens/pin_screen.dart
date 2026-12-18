@@ -6,7 +6,6 @@ import '../crypto/offline_pin.dart';
 import '../guests/guest_book.dart';
 import '../lock/lock_client.dart';
 import '../transport/lock_transport.dart';
-import 'technical_details_card.dart';
 
 class PinScreen extends StatefulWidget {
   const PinScreen({
@@ -179,7 +178,7 @@ class _PinScreenState extends State<PinScreen> {
       message = 'Đã thu hồi PIN của ${entry.guestName}.';
     } on LockCommandException catch (e) {
       message = e.code == BleErrorCode.storageFail
-          ? 'Khóa đã đủ 32 mã PIN bị thu hồi, không thêm được nữa.'
+          ? 'Khóa đã giữ đủ 32 mã bị thu hồi, không thu hồi thêm được.'
           : 'Không thu hồi được PIN. Hãy đứng gần khóa rồi thử lại.';
     } on Object {
       message = 'Không thu hồi được PIN. Hãy đứng gần khóa rồi thử lại.';
@@ -446,7 +445,7 @@ class _PinScreenState extends State<PinScreen> {
         ),
         const SizedBox(height: 16),
         Text(
-          'Tạo mã ngay cả khi không có mạng; khóa tự kiểm tra theo giờ hiện tại.',
+          'Không cần mạng để tạo mã. Khóa tự biết mã còn hạn hay đã hết hạn.',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: colors.onSurfaceVariant,
@@ -465,21 +464,6 @@ class _PinScreenState extends State<PinScreen> {
                 : _revoke,
           ),
         ],
-        const SizedBox(height: 16),
-        TechnicalDetailsCard(
-          tileKey: const ValueKey('pin-tech-details'),
-          entries: [
-            (
-              label: 'Mã thiết bị (device_id)',
-              value:
-                  '0x${widget.deviceId.toRadixString(16).toUpperCase().padLeft(8, '0')}',
-            ),
-            (
-              label: 'Mốc giờ bắt đầu (UTC)',
-              value: 'T = $_startHour (${_startUtc.toIso8601String()})',
-            ),
-          ],
-        ),
       ],
     );
   }
@@ -547,7 +531,7 @@ class _NeedsPairingNotice extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'Mã PIN được tạo từ khóa bí mật của khóa đã ghép đôi.',
+                    'Ghép đôi điện thoại với khóa để bắt đầu tạo mã PIN cho khách.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),

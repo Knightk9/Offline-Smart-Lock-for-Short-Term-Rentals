@@ -149,7 +149,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(SnackBar),
-        matching: find.textContaining('Cập nhật thất bại'),
+        matching: find.textContaining('Chưa cập nhật được'),
       ),
       findsOneWidget,
     );

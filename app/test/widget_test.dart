@@ -104,14 +104,14 @@ void main() {
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Nhật ký nguyên vẹn'), findsOneWidget);
-    expect(find.text('8 mục · chưa bị chỉnh sửa'), findsOneWidget);
+    expect(find.text('8 mục, không có dấu hiệu bị sửa'), findsOneWidget);
     expect(find.textContaining('hash'), findsNothing);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
 
     await tester.tap(find.text('Thử sửa nhật ký'));
     await tester.pumpAndSettle();
     expect(find.text('Nhật ký nguyên vẹn'), findsNothing);
-    expect(find.text('Phát hiện sửa đổi'), findsOneWidget);
+    expect(find.text('Nhật ký đã bị sửa'), findsOneWidget);
     expect(find.text('1 mục có dấu hiệu bị chỉnh sửa'), findsOneWidget);
     // The failed attempt (record 2) now reads as a normal PIN unlock, with a
     // success icon, yet the chain still flags it.
@@ -142,18 +142,6 @@ void main() {
     final context = tester.element(tampered);
     expect(tile.tileColor, Theme.of(context).colorScheme.errorContainer);
 
-    // Expanding Chi tiết kỹ thuật reveals chain hash and command details.
-    final techTile = find.byKey(const ValueKey('log-tech-details'));
-    await tester.scrollUntilVisible(
-      techTile,
-      100,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(techTile);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('CMD_GET_LOGS'), findsOneWidget);
-    expect(find.textContaining('Sai chuỗi hash'), findsOneWidget);
-
     await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Khôi phục nhật ký gốc'));
@@ -173,7 +161,7 @@ void main() {
     await tester.pumpWidget(_app(mock));
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('Phát hiện sửa đổi'), findsOneWidget);
+    expect(find.text('Nhật ký đã bị sửa'), findsOneWidget);
     // Record 20 of 0..49 is row 30 when newest comes first.
     expect(find.text('25–30 / 50'), findsOneWidget);
     expect(
