@@ -206,7 +206,13 @@ void main() {
     await _generate(tester);
     await tester.pumpAndSettle();
     expect(find.text('150 759 067'), findsOneWidget); // 672 h
-    expect(find.textContaining('đến 06/01/2027'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pin-hero')),
+        matching: find.textContaining('đến 06/01/2027'),
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Vĩnh viễn'));
     await tester.pumpAndSettle();
@@ -214,7 +220,13 @@ void main() {
     await _generate(tester);
     await tester.pumpAndSettle();
     expect(find.text('009 485 750'), findsOneWidget);
-    expect(find.textContaining('Không hết hạn'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pin-hero')),
+        matching: find.textContaining('Không hết hạn'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets(

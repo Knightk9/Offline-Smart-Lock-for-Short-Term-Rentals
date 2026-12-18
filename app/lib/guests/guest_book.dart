@@ -18,6 +18,7 @@ final class IssuedPin {
     required this.durationHours,
     required this.shortId,
     required this.issuedAt,
+    this.revoked = false,
   });
 
   factory IssuedPin.fromJson(Map<String, dynamic> json) => IssuedPin(
@@ -28,6 +29,7 @@ final class IssuedPin {
     durationHours: json['durationHours'] as int,
     shortId: json['shortId'] as String,
     issuedAt: DateTime.parse(json['issuedAt'] as String),
+    revoked: json['revoked'] as bool? ?? false,
   );
 
   final String guestName;
@@ -39,6 +41,30 @@ final class IssuedPin {
   /// `pin_short_id` as lowercase hex: `PinHash_8B[0..3]` (SPEC §2.3, §4).
   final String shortId;
   final DateTime issuedAt;
+
+  /// Sent to the lock's Blacklist B with `CMD_BLACKLIST_PIN`.
+  final bool revoked;
+
+  IssuedPin asRevoked() => IssuedPin(
+    guestName: guestName,
+    pin: pin,
+    type: type,
+    startHourUtc: startHourUtc,
+    durationHours: durationHours,
+    shortId: shortId,
+    issuedAt: issuedAt,
+    revoked: true,
+  );
+
+  /// `expire_hour_utc` of `CMD_BLACKLIST_PIN`: the UTC hour after which the
+  /// lock would refuse this PIN anyway, so it may prune the blacklist entry.
+  /// A one-time PIN can only be activated within [activationWindow]; a
+  /// permanent PIN never expires.
+  int get expireHourUtc => switch (type) {
+    PinType.duration => startHourUtc + durationHours,
+    PinType.oneTime => startHourUtc + activationWindow.inHours,
+    PinType.permanent => 0xFFFFFFFF,
+  };
 
   DateTime get startUtc => DateTime.fromMillisecondsSinceEpoch(
     startHourUtc * Duration.millisecondsPerHour,
@@ -73,6 +99,7 @@ final class IssuedPin {
     'durationHours': durationHours,
     'shortId': shortId,
     'issuedAt': issuedAt.toUtc().toIso8601String(),
+    if (revoked) 'revoked': true,
   };
 }
 
@@ -188,6 +215,20 @@ final class GuestBook extends ChangeNotifier {
     return entry;
   }
 
+  /// `PinHash_8B` of [pin], the key the lock blacklists (SPEC §2.3).
+  Uint8List pinHashOf(String pin) => pinHash8(kPin, pin);
+
+  /// Marks [pin] revoked after the lock confirmed `CMD_BLACKLIST_PIN`. The
+  /// lock blacklists the PIN itself, so every entry with the same PIN is
+  /// marked.
+  Future<void> markRevoked(String pin) async {
+    for (var i = 0; i < _pins.length; i++) {
+      if (_pins[i].pin == pin) _pins[i] = _pins[i].asRevoked();
+    }
+    notifyListeners();
+    await storage.write(jsonEncode(_pins));
+  }
+
   /// The newest PIN the lock would accept at [now], given the synced [log]
   /// (to know which PINs already opened the door). Null if none.
   IssuedPin? usableAt(DateTime now, Iterable<LogRecord> log) {
@@ -196,6 +237,7 @@ final class GuestBook extends ChangeNotifier {
         if (r.eventType == 0x02 && r.resultCode == 0) _hex(r.pinShortId),
     };
     for (final p in _pins.reversed) {
+      if (p.revoked) continue;
       if (p.acceptedAt(now, usedBefore: opened.contains(p.shortId))) return p;
     }
     return null;

@@ -347,6 +347,7 @@ final class MockLockTransport implements LockTransport {
     _sessionNonce = null;
     _activeMasterSeed = demoMasterSeed;
     _activeDeviceId = demoDeviceId;
+    _blacklist.clear(); // Wiped with the other credentials.
   }
 
   /// Like the firmware: verify `CMD_UNPAIR` under the session nonce with
@@ -483,6 +484,23 @@ final class MockLockTransport implements LockTransport {
         );
         _rtcTrusted = true;
         return _respOk(codec, nonce, BleOpcode.cmdSyncTime);
+      case BleOpcode.cmdBlacklistPin:
+        // Firmware: pin_hash[8B] || expire_hour_utc u32LE into Blacklist B
+        // (an existing hash only updates its expiry; 32 entries max).
+        if (pt.length != 12) return _respErr(opcode, BleErrorCode.invalidFrame);
+        final key = _hexOf(pt.sublist(0, 8));
+        if (!_blacklist.containsKey(key) &&
+            _blacklist.length >= blacklistCapacity) {
+          return _respErr(opcode, BleErrorCode.storageFail);
+        }
+        _blacklist[key] = ByteData.sublistView(pt).getUint32(8, Endian.little);
+        _appendRecord(
+          0x07,
+          0,
+          pt.sublist(0, 4),
+          at: DateTime.fromMillisecondsSinceEpoch(clockUtc * 1000, isUtc: true),
+        );
+        return _respOk(codec, nonce, BleOpcode.cmdBlacklistPin);
       default:
         return _respErr(opcode, BleErrorCode.invalidFrame);
     }
@@ -527,10 +545,28 @@ final class MockLockTransport implements LockTransport {
   /// appends a PIN_UNLOCK record whose `pin_short_id` is
   /// `PinHash_8B(pin)[0..3]` under the demo K_PIN, chained to the last
   /// record it wrote. Wraps like the real ring buffer at 200 records.
+  /// A revoked PIN is refused and logged as a failed attempt.
   void simulatePinUnlock(String pin, {DateTime? at}) {
     final kPin = deriveKPin(_activeMasterSeed, _activeDeviceId);
-    _appendRecord(0x02, 0, pinHash8(kPin, pin).sublist(0, 4), at: at);
+    final hash = pinHash8(kPin, pin);
+    final revoked = _blacklist.containsKey(_hexOf(hash));
+    _appendRecord(
+      revoked ? 0x04 : 0x02,
+      revoked ? 1 : 0,
+      hash.sublist(0, 4),
+      at: at,
+    );
   }
+
+  /// Blacklist B: `PinHash_8B` (hex) → `expire_hour_utc`.
+  final _blacklist = <String, int>{};
+  static const blacklistCapacity = 32;
+
+  /// Expiry hour of a revoked PIN hash, or null if it is not blacklisted.
+  int? blacklistedUntil(List<int> pinHash8) => _blacklist[_hexOf(pinHash8)];
+
+  static String _hexOf(List<int> bytes) =>
+      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
   /// Demo: the RTC backup battery was pulled (SPEC §5, Attack 4). Like the
   /// firmware, the lock stops trusting its clock (`rtc_trusted = false`,

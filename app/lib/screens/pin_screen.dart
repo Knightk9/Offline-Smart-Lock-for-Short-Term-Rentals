@@ -1,8 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../crypto/ble_frame.dart';
 import '../crypto/offline_pin.dart';
 import '../guests/guest_book.dart';
+import '../lock/lock_client.dart';
+import '../transport/lock_transport.dart';
 import 'technical_details_card.dart';
 
 class PinScreen extends StatefulWidget {
@@ -12,7 +15,23 @@ class PinScreen extends StatefulWidget {
     required this.deviceId,
     required this.guestBook,
     this.clock = DateTime.now,
+    this.needsPairing = false,
+    this.onOpenPairing,
+    this.transport,
+    this.keys,
   });
+
+  /// The lock that receives `CMD_BLACKLIST_PIN` when a PIN is revoked;
+  /// without both, the guest book has no "Thu hồi" button.
+  final LockTransport? transport;
+  final BleKeys? keys;
+
+  /// No lock paired and no mock lock (default build): the only seed is the
+  /// demo one, so no PIN is made until a lock is paired.
+  final bool needsPairing;
+
+  /// Opens the Ghép đôi tab.
+  final VoidCallback? onOpenPairing;
 
   final OfflinePinEngine engine;
   final int deviceId;
@@ -41,10 +60,27 @@ class _PinScreenState extends State<PinScreen> {
   String? _nameError;
   final _name = TextEditingController();
 
+  /// PIN being revoked (one BLE session at a time).
+  String? _revoking;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.guestBook.addListener(_onGuestsChanged);
+  }
+
+  void _onGuestsChanged() => setState(() {});
+
   @override
   void didUpdateWidget(PinScreen old) {
     super.didUpdateWidget(old);
-    if (old.engine != widget.engine || old.deviceId != widget.deviceId) {
+    if (old.guestBook != widget.guestBook) {
+      old.guestBook.removeListener(_onGuestsChanged);
+      widget.guestBook.addListener(_onGuestsChanged);
+    }
+    if (old.engine != widget.engine ||
+        old.deviceId != widget.deviceId ||
+        old.needsPairing != widget.needsPairing) {
       _pin = null;
       _issuedTo = null;
     }
@@ -52,6 +88,7 @@ class _PinScreenState extends State<PinScreen> {
 
   @override
   void dispose() {
+    widget.guestBook.removeListener(_onGuestsChanged);
     _name.dispose();
     super.dispose();
   }
@@ -68,6 +105,7 @@ class _PinScreenState extends State<PinScreen> {
   /// Generates the PIN and records who it was given to, so the log can name
   /// the guest from `pin_short_id` later.
   Future<void> _generate() async {
+    if (widget.needsPairing) return;
     final name = _name.text.trim();
     if (name.isEmpty) {
       setState(() => _nameError = 'Nhập tên khách trước khi tạo PIN');
@@ -100,6 +138,57 @@ class _PinScreenState extends State<PinScreen> {
         const SnackBar(content: Text('Không lưu được tên khách cho PIN này')),
       );
     }
+  }
+
+  /// Asks first, then sends `CMD_BLACKLIST_PIN` (Mode B) and marks the PIN
+  /// revoked in the guest book once the lock answers `RESP_OK`.
+  Future<void> _revoke(IssuedPin entry) async {
+    final transport = widget.transport;
+    final keys = widget.keys;
+    if (transport == null || keys == null || _revoking != null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Thu hồi PIN của ${entry.guestName}?'),
+        content: const Text(
+          'Khóa sẽ không nhận mã PIN này nữa. Không thể hoàn tác.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Huỷ'),
+          ),
+          FilledButton(
+            key: const ValueKey('revoke-confirm'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Thu hồi'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final book = widget.guestBook;
+    setState(() => _revoking = entry.pin);
+    String message;
+    try {
+      await LockClient(
+        transport,
+        keys,
+      ).blacklistPin(book.pinHashOf(entry.pin), entry.expireHourUtc);
+      await book.markRevoked(entry.pin);
+      message = 'Đã thu hồi PIN của ${entry.guestName}.';
+    } on LockCommandException catch (e) {
+      message = e.code == BleErrorCode.storageFail
+          ? 'Khóa đã đủ 32 mã PIN bị thu hồi, không thêm được nữa.'
+          : 'Không thu hồi được PIN. Hãy đứng gần khóa rồi thử lại.';
+    } on Object {
+      message = 'Không thu hồi được PIN. Hãy đứng gần khóa rồi thử lại.';
+    }
+    if (!mounted) return;
+    setState(() => _revoking = null);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _pickStart() async {
@@ -147,6 +236,7 @@ class _PinScreenState extends State<PinScreen> {
         ),
         const SizedBox(height: 8),
         AnimatedContainer(
+          key: const ValueKey('pin-hero'),
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -343,9 +433,14 @@ class _PinScreenState extends State<PinScreen> {
             ),
           ),
         ),
+        if (widget.needsPairing) ...[
+          const SizedBox(height: 16),
+          _NeedsPairingNotice(onOpen: widget.onOpenPairing),
+        ],
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: _generate,
+          key: const ValueKey('generate-pin'),
+          onPressed: widget.needsPairing ? null : _generate,
           icon: const Icon(Icons.password_rounded),
           label: const Text('Tạo PIN'),
         ),
@@ -357,6 +452,19 @@ class _PinScreenState extends State<PinScreen> {
             color: colors.onSurfaceVariant,
           ),
         ),
+        if (widget.guestBook.pins.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _GuestBookCard(
+            pins: widget.guestBook.pins,
+            revoking: _revoking,
+            onRevoke:
+                widget.needsPairing ||
+                    widget.transport == null ||
+                    widget.keys == null
+                ? null
+                : _revoke,
+          ),
+        ],
         const SizedBox(height: 16),
         TechnicalDetailsCard(
           tileKey: const ValueKey('pin-tech-details'),
@@ -376,11 +484,13 @@ class _PinScreenState extends State<PinScreen> {
     );
   }
 
-  String _validity() {
-    final start = _formatLocal(_startUtc);
-    return switch (_type) {
+  String _validity() => _validityOf(_type, _startUtc, _hours);
+
+  static String _validityOf(PinType type, DateTime startUtc, int hours) {
+    final start = _formatLocal(startUtc);
+    return switch (type) {
       PinType.duration =>
-        'Từ $start đến ${_formatLocal(_startUtc.add(Duration(hours: _hours)))}',
+        'Từ $start đến ${_formatLocal(startUtc.add(Duration(hours: hours)))}',
       PinType.oneTime => 'Dùng một lần, từ $start',
       PinType.permanent => 'Không hết hạn, từ $start',
     };
@@ -406,5 +516,142 @@ class _PinScreenState extends State<PinScreen> {
         : 'GMT$sign${abs.inHours}:${two(abs.inMinutes % 60)}';
     return '${two(t.day)}/${two(t.month)}/${t.year} '
         '${two(t.hour)}:${two(t.minute)} ($zone)';
+  }
+}
+
+/// Shown above the disabled "Tạo PIN" button while no lock is paired.
+class _NeedsPairingNotice extends StatelessWidget {
+  const _NeedsPairingNotice({required this.onOpen});
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      key: const ValueKey('pin-needs-pairing'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(Icons.link_rounded, color: colors.primary),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Cần ghép đôi với khóa trước',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    'Mã PIN được tạo từ khóa bí mật của khóa đã ghép đôi.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (onOpen != null)
+              TextButton(
+                key: const ValueKey('pin-open-pairing'),
+                onPressed: onOpen,
+                child: const Text('Ghép đôi'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Issued PINs, newest first, each with a "Thu hồi" button
+/// (`CMD_BLACKLIST_PIN`) until the lock has revoked it.
+class _GuestBookCard extends StatelessWidget {
+  const _GuestBookCard({
+    required this.pins,
+    required this.revoking,
+    required this.onRevoke,
+  });
+  final List<IssuedPin> pins;
+
+  /// PIN whose revoke is in flight.
+  final String? revoking;
+
+  /// Null while no lock can be reached (not paired).
+  final void Function(IssuedPin)? onRevoke;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final onRevoke = this.onRevoke;
+    return Card(
+      key: const ValueKey('guest-book'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'Sổ khách',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          for (final (i, p) in pins.indexed) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                indent: 16,
+                endIndent: 16,
+                color: colors.outlineVariant,
+              ),
+            ListTile(
+              key: ValueKey('guest-$i'),
+              title: Text(
+                '${p.guestName} · ${_PinScreenState._group(p.pin)}',
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  decoration: p.revoked ? TextDecoration.lineThrough : null,
+                ),
+              ),
+              subtitle: Text(
+                _PinScreenState._validityOf(
+                  p.type,
+                  p.startUtc,
+                  p.durationHours,
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              trailing: p.revoked
+                  ? Chip(
+                      key: ValueKey('revoked-$i'),
+                      label: const Text('Đã thu hồi'),
+                    )
+                  : revoking == p.pin
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : TextButton(
+                      key: ValueKey('revoke-$i'),
+                      onPressed: onRevoke == null || revoking != null
+                          ? null
+                          : () => onRevoke(p),
+                      child: const Text('Thu hồi'),
+                    ),
+            ),
+          ],
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
   }
 }
