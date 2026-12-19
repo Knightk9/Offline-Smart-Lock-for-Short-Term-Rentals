@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:smart_lock_owner/transport/flutter_blue_lock_transport.dart';
 import 'package:smart_lock_owner/app_setup.dart';
 import 'package:smart_lock_owner/crypto/ble_frame.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
@@ -170,7 +171,7 @@ void main() {
           secrets: secrets,
           guestFile: MemoryGuestStorage(),
         );
-        expect(setup.transport, isA<BleUnavailableTransport>());
+        expect(setup.transport, isA<FlutterBlueLockTransport>());
       },
     );
 

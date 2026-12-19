@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:smart_lock_owner/transport/flutter_blue_lock_transport.dart';
 import 'package:smart_lock_owner/app_setup.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
 import 'package:smart_lock_owner/demo_mode.dart';
@@ -114,7 +115,7 @@ void main() {
         secrets: MemorySecretStore(),
         guestFile: MemoryGuestStorage(),
       );
-      expect(setup.transport, isA<BleUnavailableTransport>());
+      expect(setup.transport, isA<FlutterBlueLockTransport>());
     });
 
     test('a saved mock pairing does not bring the mock lock back', () async {
@@ -130,7 +131,7 @@ void main() {
         secrets: secrets,
         guestFile: MemoryGuestStorage(),
       );
-      expect(setup.transport, isA<BleUnavailableTransport>());
+      expect(setup.transport, isA<FlutterBlueLockTransport>());
     });
 
     OwnerApp app({required bool simulation}) => OwnerApp(

@@ -7,7 +7,7 @@ import 'guests/encrypted_guest_storage.dart';
 import 'guests/guest_book.dart';
 import 'security/credential_store.dart';
 import 'security/secret_store.dart';
-import 'transport/ble_unavailable_transport.dart';
+import 'transport/flutter_blue_lock_transport.dart';
 import 'transport/lock_transport.dart';
 import 'transport/mock_lock_transport.dart';
 
@@ -76,6 +76,18 @@ Future<AppSetup> loadAppSetup({
   final guestBook = GuestBook(kPin: kPin, storage: storage);
   await guestBook.load();
 
+  // BLE remote id of the active lock, to reconnect without a scan.
+  String? lockId;
+  if (paired != null) {
+    try {
+      for (final l in await store.pairedLocks()) {
+        if (l.deviceId == paired.deviceId) lockId = l.lockId;
+      }
+    } on Object catch (e) {
+      debugPrint('Paired lock list unavailable (${e.runtimeType})');
+    }
+  }
+
   return AppSetup._(
     simulation: paired == null,
     deviceId: deviceId,
@@ -84,8 +96,9 @@ Future<AppSetup> loadAppSetup({
         : BleKeys.derive(paired.masterSeed, paired.deviceId),
     pinEngine: OfflinePinEngine(kPin: kPin),
     transport: switch (paired) {
-      // Without the DEMO build flag the mock lock is never used.
-      _ when !DemoMode.enabled => const BleUnavailableTransport(),
+      // Without the DEMO build flag the mock lock is never used: the real
+      // lock over BLE, found by scanning until one is paired.
+      _ when !DemoMode.enabled => FlutterBlueLockTransport(lockId: lockId),
       null => MockLockTransport(latency: mockLatency),
       // Paired with the mock lock: rebuild it as paired, not as a real lock.
       LockCredentials(simulated: true) =>
@@ -93,7 +106,7 @@ Future<AppSetup> loadAppSetup({
           masterSeed: paired.masterSeed,
           deviceId: paired.deviceId,
         ),
-      _ => const BleUnavailableTransport(),
+      _ => FlutterBlueLockTransport(lockId: lockId),
     },
     guestBook: guestBook,
     credentialStore: store,

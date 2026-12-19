@@ -24,7 +24,7 @@
 - `cd app && flutter run --dart-define=DEMO=true` (khóa giả + nút demo). Không cờ: chỉ BLE thật.
 
 ## Còn dở
-- `FlutterBlueLockTransport` **chưa nối vào app** (vẫn dùng `BleUnavailableTransport`) và chưa thử với ESP32. Remote id đã được lưu khi ghép đôi; khóa ghép bằng bản cũ (v1) chưa có, khi đó transport tìm lại bằng quét khóa `PROVISIONED_NORMAL` (với nhiều khóa có thể chọn nhầm). iOS chưa có `NSBluetoothAlwaysUsageDescription`.
+- Không có cờ DEMO thì app dùng `FlutterBlueLockTransport` (qua `BleRadio` / `FlutterBlueRadio`): quét tên `SLOCK-XXXX` + service UUID, rồi mở liên kết tuần tự connect (không xin MTU) → bond/mã hoá → discoverServices → notify `TX_RESP` → MTU 247 → mới gửi lệnh; mỗi bước có timeout, lỗi ghi rõ bước (`BleLinkStep`), test ở `test/ble_link_test.dart`. Chưa thử với ESP32; iOS không có API bond nên ghép đôi xảy ra ở bước notify. Remote id đã được lưu khi ghép đôi; khóa ghép bằng bản cũ (v1) chưa có, khi đó transport tìm lại bằng quét khóa `PROVISIONED_NORMAL` (với nhiều khóa có thể chọn nhầm). iOS chưa có `NSBluetoothAlwaysUsageDescription`.
 - `flutter_blue_plus` 2.x: giấy phép miễn phí chỉ cho cá nhân/giáo dục/phi lợi nhuận (`BleConfig.fbpLicense = License.nonprofit`), có gửi telemetry lúc build. Dùng thương mại phải mua giấy phép.
 - Khóa giả tự đóng chốt ngay sau `RESP_OK` của lệnh mở; chưa rõ firmware đóng lại sau bao lâu để hiển thị trạng thái.
 

@@ -12,7 +12,6 @@ import 'screens/pairing_screen.dart';
 import 'screens/pin_screen.dart';
 import 'security/credential_store.dart';
 import 'security/secret_store.dart';
-import 'transport/ble_unavailable_transport.dart';
 import 'transport/lock_transport.dart';
 import 'transport/mock_lock_transport.dart';
 
@@ -340,7 +339,7 @@ class _HomeState extends State<_Home> {
 
   /// Back to simulation right away: demo seed, demo guest book view, and a
   /// mock lock (the current one if it is already a mock). Without the DEMO
-  /// build flag there is no mock lock: BLE only.
+  /// build flag there is no mock lock: the BLE transport stays.
   Future<void> _onUnpaired(UnpairResult result) async {
     final kPin = deriveKPin(
       MockLockTransport.demoMasterSeed,
@@ -350,15 +349,19 @@ class _HomeState extends State<_Home> {
     await nextBook.load();
     if (!mounted) return;
     final current = _transport;
+    // Even when the lock was out of reach, it is no longer this phone's.
+    if (current case final LockLink link when !DemoMode.enabled) {
+      link.useLock(null);
+    }
     setState(() {
       _simulation = true;
       _deviceId = MockLockTransport.demoDeviceId;
       _keys = MockLockTransport.demoKeys;
       _pinEngine = OfflinePinEngine(kPin: kPin);
       _guestBook = nextBook;
-      _transport = !DemoMode.enabled
-          ? const BleUnavailableTransport()
-          : current is MockLockTransport
+      // Without the DEMO flag there is no mock lock: the BLE transport
+      // stays, pointed at no lock until the next pairing.
+      _transport = !DemoMode.enabled || current is MockLockTransport
           ? current
           : widget.simulationTransport();
     });

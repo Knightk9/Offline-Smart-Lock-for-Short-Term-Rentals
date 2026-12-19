@@ -1,45 +1,107 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:typed_data';
 
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../crypto/ble_frame.dart';
 import 'ble_chunking.dart';
 import 'ble_config.dart';
+import 'ble_radio.dart';
 import 'lock_transport.dart';
+
+/// The steps of opening a link to the lock, in the order they run. A
+/// command is written only after all of them have finished.
+enum BleLinkStep {
+  connect('Kết nối khóa'),
+  bond('Ghép đôi và mã hoá liên kết'),
+  discover('Tìm dịch vụ khóa'),
+  notify('Bật thông báo TX_RESP'),
+  mtu('Đặt MTU ${BleConfig.requestedMtu}');
+
+  const BleLinkStep(this.label);
+
+  /// Shown to the owner when this step fails.
+  final String label;
+}
+
+/// How long each [BleLinkStep] may take.
+final class BleStepTimeouts {
+  const BleStepTimeouts({
+    this.connect = BleConfig.connectTimeout,
+    this.bond = BleConfig.bondTimeout,
+    this.discover = const Duration(seconds: 10),
+    // iOS shows the passkey dialog here, on the first ENC_MITM access.
+    this.notify = BleConfig.bondTimeout,
+    this.mtu = const Duration(seconds: 5),
+  });
+
+  final Duration connect;
+  final Duration bond;
+  final Duration discover;
+  final Duration notify;
+  final Duration mtu;
+
+  Duration of(BleLinkStep step) => switch (step) {
+    BleLinkStep.connect => connect,
+    BleLinkStep.bond => bond,
+    BleLinkStep.discover => discover,
+    BleLinkStep.notify => notify,
+    BleLinkStep.mtu => mtu,
+  };
+}
 
 /// The BLE link failed or the lock answered something unexpected.
 final class BleTransportException implements Exception {
-  const BleTransportException(this.message, {this.errorCode});
+  const BleTransportException(
+    this.message, {
+    this.errorCode,
+    this.step,
+    this.serviceMissing = false,
+  });
   final String message;
 
   /// `RESP_ERR` code when the lock refused a Mode A request.
   final int? errorCode;
 
+  /// The connection step that failed, if it was one.
+  final BleLinkStep? step;
+
+  /// The device has no Tunnel service: not a SmartLock.
+  final bool serviceMissing;
+
   @override
   String toString() => 'BleTransportException: $message';
 }
 
-/// [LockTransport] over the lock's Tunnel GATT service (SPEC §3.1) with
-/// `flutter_blue_plus`: scan, connect, ask for MTU 247, write frames to
-/// `RX_CMD` and read replies from `TX_RESP` notifications, chunking both
-/// ways below MTU 185. Frames are passed through as they are; building and
-/// verifying them stays in `LockClient` / `PairingService`.
+/// [LockTransport] over the lock's Tunnel GATT service (SPEC §3.1): scan
+/// for `SLOCK-XXXX` advertising the service UUID, then open the link one
+/// step at a time, each waited for with its own timeout:
 ///
-/// Not yet tried against the board.
+/// connect (no MTU) → bond, link encrypted → discoverServices → notify on
+/// `TX_RESP` → MTU 247 → commands.
+///
+/// No MTU or connection parameter request reaches the lock before the link
+/// is encrypted. Frames are written to `RX_CMD` and read from `TX_RESP`
+/// notifications, chunked both ways below MTU 185; building and verifying
+/// them stays in `LockClient` / `PairingService`.
 final class FlutterBlueLockTransport implements LockTransport, LockLink {
-  FlutterBlueLockTransport({String? lockId})
-    : _lockId = lockId; // ignore: prefer_initializing_formals
+  FlutterBlueLockTransport({
+    String? lockId,
+    BleRadio? radio,
+    this.timeouts = const BleStepTimeouts(),
+  }) : _lockId = lockId, // ignore: prefer_initializing_formals
+       _radio = radio ?? FlutterBlueRadio();
+
+  final BleRadio _radio;
+  final BleStepTimeouts timeouts;
 
   /// Remote id of the paired lock (MAC on Android, UUID on iOS). Null:
   /// found by scanning for a lock in `PROVISIONED_NORMAL`.
   String? get lockId => _lockId;
   String? _lockId;
 
-  BluetoothDevice? _device;
-  BluetoothCharacteristic? _rx;
-  StreamSubscription<List<int>>? _notifySub;
+  /// Lock the link is open to, once every [BleLinkStep] has finished.
+  String? _linkedId;
   final _reassembler = BleFrameReassembler();
   Completer<Uint8List>? _pending;
   Future<void> _queue = Future.value();
@@ -49,47 +111,24 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
   @override
   Future<List<DiscoveredLock>> scanLocks() async {
     final found = <String, DiscoveredLock>{};
-    final sub = FlutterBluePlus.onScanResults.listen((results) {
-      for (final r in results) {
-        final lock = _toLock(r);
+    await _radio.scan(
+      serviceUuid: BleConfig.serviceUuid,
+      timeout: BleConfig.scanTimeout,
+      onAdvert: (advert) {
+        final lock = lockFromAdvert(advert);
         if (lock != null) found[lock.id] = lock;
-      }
-    });
-    try {
-      await FlutterBluePlus.startScan(
-        withServices: [Guid(BleConfig.serviceUuid)],
-        timeout: BleConfig.scanTimeout,
-      );
-      await FlutterBluePlus.isScanning.where((s) => !s).first;
-    } finally {
-      await sub.cancel();
-    }
+      },
+    );
     return found.values.toList()..sort((a, b) => b.rssi.compareTo(a.rssi));
   }
 
+  /// Connects, bonds (OLED passkey) and readies the link for pairing.
   @override
-  Future<void> bond(String lockId) async {
-    try {
-      await _connect(lockId);
-      // Android asks for the OLED passkey in the system dialog; iOS bonds
-      // on the first access to an ENC_MITM characteristic (setNotifyValue).
-      if (Platform.isAndroid) {
-        await _device!.createBond(timeout: BleConfig.bondTimeout.inSeconds);
-      }
-    } on ProvisioningException {
-      rethrow;
-    } on Object catch (e) {
-      await _disconnect();
-      throw ProvisioningException(
-        ProvisioningFailure.bondingFailed,
-        'Ghép đôi Bluetooth không thành công (${e.runtimeType}).',
-      );
-    }
-  }
+  Future<void> bond(String lockId) => _pairingLink(lockId);
 
   @override
   Future<ProvisionSeed> provisionInit(String lockId) async {
-    await _connect(lockId);
+    await _pairingLink(lockId);
     final reply = await _exchange(_modeA(BleOpcode.cmdProvisionInit));
     final err = BleRespErr.tryParse(reply);
     if (err != null) {
@@ -115,7 +154,7 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
 
   @override
   Future<Uint8List> provisionConfirm(String lockId, Uint8List frame) async {
-    await _connect(lockId);
+    await _pairingLink(lockId);
     final reply = await _exchange(frame);
     _lockId = lockId; // From now on this is the paired lock.
     return reply;
@@ -143,16 +182,10 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
   /// Android can remove the bond from code; iOS cannot.
   @override
   Future<bool> forgetBond() async {
-    final id = _lockId;
-    final device = _device ?? (id == null ? null : BluetoothDevice.fromId(id));
+    final id = _lockId ?? _linkedId;
     _lockId = null;
-    if (!Platform.isAndroid || device == null) return false;
-    try {
-      await device.removeBond();
-      return true;
-    } on Object {
-      return false;
-    }
+    if (id == null) return false;
+    return _radio.removeBond(id);
   }
 
   @override
@@ -180,57 +213,86 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
     throw const BleTransportException('Không thấy khóa đã ghép đôi ở gần');
   }
 
-  Future<void> _connect(String lockId) async {
-    final current = _device;
-    if (current != null &&
-        current.remoteId.str == lockId &&
-        current.isConnected &&
-        _rx != null) {
-      return;
-    }
-    await _disconnect();
-    final device = BluetoothDevice.fromId(lockId);
+  /// [_connect] for pairing: a failed step becomes a [ProvisioningException]
+  /// that names it.
+  Future<void> _pairingLink(String lockId) async {
     try {
-      await device.connect(
-        license: BleConfig.fbpLicense,
-        timeout: BleConfig.connectTimeout,
-        mtu: Platform.isAndroid ? BleConfig.requestedMtu : null,
+      await _connect(lockId);
+    } on BleTransportException catch (e) {
+      throw ProvisioningException(switch (e.step) {
+        _ when e.serviceMissing => ProvisioningFailure.lockNotFound,
+        BleLinkStep.connect => ProvisioningFailure.lockNotFound,
+        BleLinkStep.bond ||
+        BleLinkStep.notify => ProvisioningFailure.bondingFailed,
+        _ => ProvisioningFailure.protocolError,
+      }, e.message);
+    }
+  }
+
+  /// Opens the link to [lockId], each [BleLinkStep] in order and only once
+  /// the one before has finished. On any failure the link is closed and a
+  /// [BleTransportException] names the step.
+  Future<void> _connect(String lockId) async {
+    if (_linkedId == lockId && _radio.isConnected) return;
+    await _disconnect();
+    try {
+      await _step(
+        BleLinkStep.connect,
+        (t) => _radio.connect(lockId, timeout: t),
       );
-      final service = (await device.discoverServices()).firstWhere(
-        (s) => s.uuid == Guid(BleConfig.serviceUuid),
+      await _step(BleLinkStep.bond, (t) => _radio.bond(timeout: t));
+      await _step(
+        BleLinkStep.discover,
+        (t) => _radio.discoverServices(timeout: t),
       );
-      BluetoothCharacteristic char(String uuid) =>
-          service.characteristics.firstWhere((c) => c.uuid == Guid(uuid));
-      final rx = char(BleConfig.rxCmdUuid);
-      final tx = char(BleConfig.txRespUuid);
-      _device = device;
-      _notifySub = tx.onValueReceived.listen(_onNotify);
-      device.cancelWhenDisconnected(_notifySub!);
-      await tx.setNotifyValue(true);
-      _rx = rx;
-    } on StateError {
-      await device.disconnect();
-      throw ProvisioningException(
-        ProvisioningFailure.lockNotFound,
-        'Thiết bị không có dịch vụ khóa (${BleConfig.serviceUuid}).',
+      await _step(
+        BleLinkStep.notify,
+        (t) => _radio.enableNotify(_onNotify, timeout: t),
       );
+      await _step(
+        BleLinkStep.mtu,
+        (t) => _radio.requestMtu(BleConfig.requestedMtu, timeout: t),
+      );
+      _linkedId = lockId;
     } on Object {
       await _disconnect();
       rethrow;
     }
   }
 
-  Future<void> _disconnect() async {
-    await _notifySub?.cancel();
-    _notifySub = null;
-    _rx = null;
-    _reassembler.reset();
-    final device = _device;
-    _device = null;
-    if (device != null && device.isConnected) await device.disconnect();
+  Future<void> _step(
+    BleLinkStep step,
+    Future<Object?> Function(Duration timeout) run,
+  ) async {
+    final timeout = timeouts.of(step);
+    try {
+      await run(timeout).timeout(timeout);
+    } on TimeoutException {
+      throw BleTransportException(
+        '${step.label}: quá thời gian chờ (${timeout.inSeconds} s).',
+        step: step,
+      );
+    } on BleServiceMissingException catch (e) {
+      throw BleTransportException(
+        '${step.label}: thiết bị không có dịch vụ khóa (${e.uuid}).',
+        step: step,
+        serviceMissing: true,
+      );
+    } on Object catch (e) {
+      throw BleTransportException(
+        '${step.label} không thành công (${e.runtimeType}).',
+        step: step,
+      );
+    }
   }
 
-  int get _mtu => _device?.mtuNow ?? 23;
+  Future<void> _disconnect() async {
+    _linkedId = null;
+    _reassembler.reset();
+    await _radio.disconnect();
+  }
+
+  int get _mtu => _radio.mtu;
 
   void _onNotify(List<int> packet) {
     final pending = _pending;
@@ -252,13 +314,14 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
   }
 
   Future<Uint8List> _exchangeNow(Uint8List frame) async {
-    final rx = _rx;
-    if (rx == null) throw const BleTransportException('Chưa kết nối khóa');
+    if (_linkedId == null || !_radio.isConnected) {
+      throw const BleTransportException('Chưa kết nối khóa');
+    }
     _reassembler.reset();
     final pending = _pending = Completer<Uint8List>();
     try {
       for (final packet in BleChunking.split(frame, _mtu)) {
-        await rx.write(packet);
+        await _radio.write(packet);
       }
       return await pending.future.timeout(BleConfig.replyTimeout);
     } on TimeoutException {
@@ -288,24 +351,31 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
     return Uint8List.sublistView(frame, 4);
   }
 
-  /// A scan result with our service; the state flag is the first byte of
-  /// Manufacturer Data `0xFFFF`.
-  static DiscoveredLock? _toLock(ScanResult r) {
-    final ad = r.advertisementData;
-    final name = ad.advName.isNotEmpty ? ad.advName : r.device.platformName;
-    if (BleConfig.deviceNamePrefix.isNotEmpty &&
-        !name.startsWith(BleConfig.deviceNamePrefix)) {
+  /// Complete Local Name the lock advertises: `SLOCK-` and the last two
+  /// bytes of its device_id in upper-case hex (`lock_fsm.c`).
+  static final lockName = RegExp(
+    '^${RegExp.escape(BleConfig.deviceNamePrefix)}[0-9A-F]{4}\$',
+  );
+
+  /// A lock among scan results: named `SLOCK-XXXX` and advertising the
+  /// Tunnel service UUID. The state flag is the first byte of Manufacturer
+  /// Data `0xFFFF`.
+  @visibleForTesting
+  static DiscoveredLock? lockFromAdvert(BleAdvert advert) {
+    if (!lockName.hasMatch(advert.name)) return null;
+    final service = BleConfig.serviceUuid.toLowerCase();
+    if (!advert.serviceUuids.any((u) => u.toLowerCase() == service)) {
       return null;
     }
-    final msd = ad.manufacturerData[BleConfig.manufacturerId];
+    final msd = advert.manufacturerData[BleConfig.manufacturerId];
     final state = msd != null && msd.isNotEmpty && msd[0] == 0x01
         ? LockAdvertisingState.provisionedNormal
         : LockAdvertisingState.unprovisionedSetup;
     return DiscoveredLock(
-      id: r.device.remoteId.str,
-      name: name,
+      id: advert.id,
+      name: advert.name,
       state: state,
-      rssi: r.rssi,
+      rssi: advert.rssi,
     );
   }
 }

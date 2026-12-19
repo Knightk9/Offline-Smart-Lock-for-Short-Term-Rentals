@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:smart_lock_owner/transport/ble_unavailable_transport.dart';
+import 'package:smart_lock_owner/transport/flutter_blue_lock_transport.dart';
 import 'package:smart_lock_owner/app_setup.dart';
 import 'package:smart_lock_owner/crypto/offline_pin.dart';
 import 'package:smart_lock_owner/crypto/primitives.dart';
@@ -11,7 +13,6 @@ import 'package:smart_lock_owner/guests/guest_book.dart';
 import 'package:smart_lock_owner/main.dart';
 import 'package:smart_lock_owner/security/credential_store.dart';
 import 'package:smart_lock_owner/security/secret_store.dart';
-import 'package:smart_lock_owner/transport/ble_unavailable_transport.dart';
 import 'package:smart_lock_owner/transport/mock_lock_transport.dart';
 
 String _toHex(List<int> b) =>
@@ -329,7 +330,7 @@ void main() {
       });
       expect(setup.simulation, isFalse);
       expect(setup.deviceId, _deviceId);
-      expect(setup.transport, isA<BleUnavailableTransport>());
+      expect(setup.transport, isA<FlutterBlueLockTransport>());
       final pin = setup.pinEngine.generateOfflinePin(
         deviceId: _deviceId,
         startHourUtc: 499111,
@@ -376,9 +377,11 @@ void main() {
     final setup = (await tester.runAsync(
       () => loadAppSetup(secrets: secrets, guestFile: MemoryGuestStorage()),
     ))!;
+    expect(setup.transport, isA<FlutterBlueLockTransport>());
     await tester.pumpWidget(
       OwnerApp(
-        transport: setup.transport,
+        // The lock is out of reach: no BLE plugin under test.
+        transport: const BleUnavailableTransport(),
         pinEngine: setup.pinEngine,
         deviceId: setup.deviceId,
         guestBook: setup.guestBook,
@@ -392,7 +395,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.history_rounded));
     await tester.pumpAndSettle();
-    // No real BLE yet: an error card, not demo records.
+    // Lock unreachable: an error card, not demo records.
     expect(find.text('Không tải được nhật ký.'), findsOneWidget);
     expect(find.text('Thử sửa nhật ký'), findsNothing);
 
