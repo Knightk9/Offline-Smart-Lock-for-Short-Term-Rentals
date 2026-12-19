@@ -129,6 +129,18 @@ enum ProvisioningFailure {
 
   /// Transport does not support BLE provisioning yet.
   unsupported,
+
+  /// The phone cannot scan yet: Bluetooth off, a permission missing or
+  /// location off ([ProvisioningException.message] says which).
+  bluetoothNotReady,
+}
+
+/// Phone settings page that fixes a [ProvisioningFailure.bluetoothNotReady].
+enum BleSettingsPage {
+  /// This app's page (permissions denied for good).
+  app,
+  bluetooth,
+  location,
 }
 
 /// Failure during lock discovery or provisioning. Never contains secrets.
@@ -137,6 +149,7 @@ final class ProvisioningException implements Exception {
     this.failure,
     this.message, {
     this.protocolErrorCode,
+    this.settings,
   });
 
   final ProvisioningFailure failure;
@@ -144,6 +157,9 @@ final class ProvisioningException implements Exception {
 
   /// Optional `RESP_ERR` code (`0x01`..`0x08`, SPEC §3.3).
   final int? protocolErrorCode;
+
+  /// Settings page to offer, when the owner has to change something there.
+  final BleSettingsPage? settings;
 
   @override
   String toString() => 'ProvisioningException($failure): $message';

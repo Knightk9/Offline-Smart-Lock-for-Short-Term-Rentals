@@ -44,9 +44,12 @@ final class BleServiceMissingException implements Exception {
 /// Each call returns once its step has finished on the platform.
 abstract interface class BleRadio {
   /// Scans for [serviceUuid] for [timeout]; every result goes to [onAdvert].
+  /// [checkLocationServices]: fail when location is off (Android 11 and
+  /// older need it to scan).
   Future<void> scan({
     required String serviceUuid,
     required Duration timeout,
+    required bool checkLocationServices,
     required void Function(BleAdvert advert) onAdvert,
   });
 
@@ -109,6 +112,7 @@ final class FlutterBlueRadio implements BleRadio {
   Future<void> scan({
     required String serviceUuid,
     required Duration timeout,
+    required bool checkLocationServices,
     required void Function(BleAdvert advert) onAdvert,
   }) async {
     final sub = FlutterBluePlus.onScanResults.listen((results) {
@@ -131,6 +135,7 @@ final class FlutterBlueRadio implements BleRadio {
       await FlutterBluePlus.startScan(
         withServices: [Guid(serviceUuid)],
         timeout: timeout,
+        androidCheckLocationServices: checkLocationServices,
       );
       await FlutterBluePlus.isScanning.where((s) => !s).first;
     } finally {

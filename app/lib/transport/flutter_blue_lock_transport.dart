@@ -7,6 +7,7 @@ import '../crypto/ble_frame.dart';
 import 'ble_chunking.dart';
 import 'ble_config.dart';
 import 'ble_radio.dart';
+import 'ble_readiness.dart';
 import 'lock_transport.dart';
 
 /// The steps of opening a link to the lock, in the order they run. A
@@ -88,11 +89,15 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
   FlutterBlueLockTransport({
     String? lockId,
     BleRadio? radio,
+    this.readiness = const BleReadiness(),
     this.timeouts = const BleStepTimeouts(),
   }) : _lockId = lockId, // ignore: prefer_initializing_formals
        _radio = radio ?? FlutterBlueRadio();
 
   final BleRadio _radio;
+
+  /// Bluetooth on, permission and location, checked before every scan.
+  final BleReadiness readiness;
   final BleStepTimeouts timeouts;
 
   /// Remote id of the paired lock (MAC on Android, UUID on iOS). Null:
@@ -108,12 +113,16 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
 
   // ---- LockTransport ----
 
+  /// Throws a [ProvisioningException] (`bluetoothNotReady`) naming what to
+  /// fix when Bluetooth is off, a permission is missing or location is off.
   @override
   Future<List<DiscoveredLock>> scanLocks() async {
+    final ready = await readiness.ensureScanReady();
     final found = <String, DiscoveredLock>{};
     await _radio.scan(
       serviceUuid: BleConfig.serviceUuid,
       timeout: BleConfig.scanTimeout,
+      checkLocationServices: ready.checkLocationServices,
       onAdvert: (advert) {
         final lock = lockFromAdvert(advert);
         if (lock != null) found[lock.id] = lock;

@@ -5,6 +5,7 @@ import '../demo_mode.dart';
 import '../lock/lock_client.dart';
 import '../pairing/pairing_service.dart';
 import '../security/credential_store.dart';
+import '../transport/ble_readiness.dart';
 import '../transport/lock_transport.dart';
 import '../transport/mock_lock_transport.dart';
 
@@ -26,6 +27,7 @@ class PairingScreen extends StatefulWidget {
     this.onUnpair,
     this.onUnlock,
     this.onChangeMasterPin,
+    this.openSettings,
   });
 
   final LockTransport transport;
@@ -57,6 +59,10 @@ class PairingScreen extends StatefulWidget {
   /// `CMD_CHANGE_MASTER_PIN` to the lock in use. Null hides the button.
   final Future<LockStatus> Function(String pin)? onChangeMasterPin;
 
+  /// Opens a phone settings page when a scan cannot start (Bluetooth off,
+  /// permission denied for good, location off). Null: Android's own pages.
+  final Future<void> Function(BleSettingsPage page)? openSettings;
+
   @override
   State<PairingScreen> createState() => _PairingScreenState();
 }
@@ -69,6 +75,9 @@ class _PairingScreenState extends State<PairingScreen> {
   PairingResult? _result;
   String? _errorTitle;
   String? _error;
+
+  /// Settings page offered under [_error], if one fixes it.
+  BleSettingsPage? _errorSettings;
   bool _scanning = false;
   bool _pairing = false;
 
@@ -124,7 +133,26 @@ class _PairingScreenState extends State<PairingScreen> {
       'Bản ứng dụng này chưa kết nối Bluetooth được với khóa.',
     ProvisioningFailure.protocolError =>
       'Không liên lạc được với khóa. Hãy đứng gần cửa rồi thử lại.',
+    // One sentence naming what to turn on or allow (BleBlocker).
+    ProvisioningFailure.bluetoothNotReady => e.message,
   };
+
+  static String _settingsLabel(BleSettingsPage page) => switch (page) {
+    BleSettingsPage.app => 'Mở Cài đặt',
+    BleSettingsPage.bluetooth => 'Mở cài đặt Bluetooth',
+    BleSettingsPage.location => 'Mở cài đặt Vị trí',
+  };
+
+  Future<void> _openSettings(BleSettingsPage page) async {
+    try {
+      await (widget.openSettings ?? const BleReadiness().openSettings)(page);
+    } on Object {
+      _toast(
+        'Không mở được Cài đặt. Hãy mở Cài đặt của điện thoại.',
+        error: true,
+      );
+    }
+  }
 
   PairingService get _service => PairingService(
     transport: widget.transport,
@@ -195,6 +223,7 @@ class _PairingScreenState extends State<PairingScreen> {
     if (_scanning || _pairing) return;
     setState(() {
       _scanning = true;
+      _errorSettings = null;
       _error = null;
       _errorTitle = null;
     });
@@ -219,6 +248,7 @@ class _PairingScreenState extends State<PairingScreen> {
       setState(() {
         _scanning = false;
         _errorTitle = 'Không tìm được khóa';
+        _errorSettings = e.settings;
         _error = message;
       });
       _toast(message, error: true);
@@ -239,6 +269,7 @@ class _PairingScreenState extends State<PairingScreen> {
     }
     setState(() {
       _selected = lock;
+      _errorSettings = null;
       _error = null;
       _errorTitle = null;
     });
@@ -250,6 +281,7 @@ class _PairingScreenState extends State<PairingScreen> {
     setState(() {
       _pairing = true;
       _forgetDeviceHint = false;
+      _errorSettings = null;
       _error = null;
       _errorTitle = null;
     });
@@ -283,6 +315,7 @@ class _PairingScreenState extends State<PairingScreen> {
       setState(() {
         _pairing = false;
         _errorTitle = 'Ghép đôi thất bại';
+        _errorSettings = null;
         _error = message;
       });
       _scrollToBanner();
@@ -296,6 +329,7 @@ class _PairingScreenState extends State<PairingScreen> {
     if (!mounted) return;
     setState(() {
       _result = null;
+      _errorSettings = null;
       _error = null;
       _errorTitle = null;
     });
@@ -432,6 +466,7 @@ class _PairingScreenState extends State<PairingScreen> {
       setState(() {
         _unpairing = null;
         _errorTitle = 'Huỷ ghép đôi thất bại';
+        _errorSettings = null;
         _error = message;
       });
       _toast(message, error: true);
@@ -446,6 +481,7 @@ class _PairingScreenState extends State<PairingScreen> {
       _locks = null;
       _selected = null;
       _errorTitle = lockStillPaired ? 'Chưa báo được cho khóa' : null;
+      _errorSettings = null;
       _error = lockStillPaired
           ? 'Điện thoại đã quên ${lock.name}, nhưng không liên lạc được với '
                 'khóa. Hãy đặt lại khóa trực tiếp trên cửa trước khi ghép đôi '
@@ -515,6 +551,13 @@ class _PairingScreenState extends State<PairingScreen> {
           paired: widget.activeDeviceId != null,
           errorTitle: _errorTitle,
           errorMessage: _error,
+          errorAction: switch (_errorSettings) {
+            final page? when _error != null => (
+              label: _settingsLabel(page),
+              onPressed: () => _openSettings(page),
+            ),
+            _ => null,
+          },
         ),
         if (_forgetDeviceHint) ...[
           const SizedBox(height: 16),
@@ -868,6 +911,7 @@ class _StatusBanner extends StatelessWidget {
     required this.paired,
     required this.errorTitle,
     required this.errorMessage,
+    this.errorAction,
   });
 
   final PairingResult? result;
@@ -875,6 +919,9 @@ class _StatusBanner extends StatelessWidget {
   final bool paired;
   final String? errorTitle;
   final String? errorMessage;
+
+  /// Button under the error, e.g. to open the phone's settings.
+  final ({String label, VoidCallback onPressed})? errorAction;
 
   @override
   Widget build(BuildContext context) {
@@ -963,6 +1010,16 @@ class _StatusBanner extends StatelessWidget {
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
+                  if (errorAction case final action?
+                      when errorMessage != null) ...[
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('pairing-error-settings'),
+                      onPressed: action.onPressed,
+                      icon: const Icon(Icons.settings_outlined),
+                      label: Text(action.label),
+                    ),
+                  ],
                 ],
               ),
             ),

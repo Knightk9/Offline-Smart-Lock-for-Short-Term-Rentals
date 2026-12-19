@@ -38,6 +38,7 @@ final class _RecordingRadio implements BleRadio {
   Future<void> scan({
     required String serviceUuid,
     required Duration timeout,
+    required bool checkLocationServices,
     required void Function(BleAdvert advert) onAdvert,
   }) async => calls.add('scan');
 
