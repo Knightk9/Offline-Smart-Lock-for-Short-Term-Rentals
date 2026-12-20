@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-20T00:00:00.000Z" agent="Antigravity" version="24.0.0">
+  <diagram id="Hinh 3.8" name="Hinh 3.8">
+    <mxGraphModel dx="1000" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="880" pageHeight="209" background="none" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="h38_t" value="Cấu trúc bản ghi Trạng thái tin cậy đồng hồ thời gian thực DS3231 (5 byte)" style="text;html=1;align=left;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="25" width="800" height="24" as="geometry"/>
+        </mxCell>
+        <mxCell id="h38_r0" value="Byte 0–3" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="139" width="520" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h38_f0" value="Mốc thời gian UTC hợp lệ gần nhất&#xa;(số nguyên 32 bit không dấu)&#xa;(4 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="55" width="520" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="h38_r1" value="Byte 4" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="560" y="139" width="280" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h38_f1" value="Cờ tin cậy đồng hồ&#xa;(1 = tin cậy, 0 = nghi vấn)&#xa;(1 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="560" y="55" width="280" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="h38_bl" value="" style="edgeStyle=none;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;labelBackgroundColor=none;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="161" as="sourcePoint"/><mxPoint x="840" y="161" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="h38_bn" value="Tổng dung lượng: 5 byte (lưu bền vững để phát hiện tua ngược hoặc mất nguồn RTC sau khi khởi động lại)" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="165" width="800" height="20" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

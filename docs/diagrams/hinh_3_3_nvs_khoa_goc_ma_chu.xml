@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-20T00:00:00.000Z" agent="Antigravity" version="24.0.0">
+  <diagram id="Hinh 3.3" name="Hinh 3.3">
+    <mxGraphModel dx="1000" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="209" background="none" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="h33_t" value="Cấu trúc nhóm dữ liệu khóa gốc và mã chủ trên NVS (vùng lưu trữ bảo mật)" style="text;html=1;align=left;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="25" width="820" height="24" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_r0" value="Byte 0–31" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="139" width="260" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_f0" value="Hạt giống chủ&#xa;Master_Seed&#xa;(32 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="55" width="260" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_r1" value="Byte 32–35" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="300" y="139" width="120" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_f1" value="Định danh&#xa;thiết bị&#xa;(4 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="300" y="55" width="120" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_r2" value="Byte 36–51" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="420" y="139" width="180" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_f2" value="Muối mã chủ&#xa;ngẫu nhiên&#xa;(16 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="420" y="55" width="180" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_r3" value="Byte 52–83" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="600" y="139" width="260" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_f3" value="Mã băm PBKDF2&#xa;của mã chủ&#xa;(32 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="600" y="55" width="260" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="h33_bl" value="" style="edgeStyle=none;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;labelBackgroundColor=none;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="161" as="sourcePoint"/><mxPoint x="860" y="161" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="h33_bn" value="Tổng dung lượng dữ liệu: 84 byte (lưu thành 4 khóa riêng biệt trong cùng vùng bảo mật)" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="165" width="820" height="20" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

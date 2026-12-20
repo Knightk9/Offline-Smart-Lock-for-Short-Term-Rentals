@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-20T00:00:00.000Z" agent="Antigravity" version="24.0.0">
+  <diagram id="Hinh 4.2" name="Hinh 4.2">
+    <mxGraphModel dx="1000" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="211" background="none" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="h42_t" value="Cấu trúc bản rõ 30 bit (P) của thuật toán sinh mật khẩu ngoại tuyến (MSB → LSB)" style="text;html=1;align=left;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="25" width="820" height="24" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_r0" value="Bit 29" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="141" width="95" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_f0" value="Bit đệm&#xa;= 0&#xa;(1 bit)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="55" width="95" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_r1" value="Bit 28–19" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="135" y="141" width="245" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_f1" value="Thời hạn hiệu lực d&#xa;(1–672 giờ hoặc 0)&#xa;(10 bit)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="135" y="55" width="245" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_r2" value="Bit 18–17" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="380" y="141" width="135" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_f2" value="Loại mã&#xa;(00/01/10)&#xa;(2 bit)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="380" y="55" width="135" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_r3" value="Bit 16–0" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="515" y="141" width="345" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_f3" value="Thẻ xác thực AuthTag&#xa;(rút gọn từ HMAC-SHA256 theo K_T)&#xa;(17 bit)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="515" y="55" width="345" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="h42_bl" value="" style="edgeStyle=none;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;labelBackgroundColor=none;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="163" as="sourcePoint"/><mxPoint x="860" y="163" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="h42_bn" value="Tổng: 1 + 10 + 2 + 17 = 30 bit  |  Khi mã hóa Feistel cân bằng: 15 bit trái (bit 29–15) và 15 bit phải (bit 14–0)" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="167" width="820" height="20" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
