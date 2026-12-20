@@ -1,50 +1,46 @@
-# Project: Offline Smart Lock for Short-Term Rentals (Smart_lock)
-- **Mode:** EMBEDDED_IOT_SECURITY | **Security Level:** RED
-- **Domain & Signal (`Who`):** Embedded IoT & Security / Offline-First Smart Lock (ESP32 BLE + Keypad + Offline Feistel Time-PIN)
-- **Environment & Stack (`When/Where`):** ESP32-WROOM-32 (**ESP-IDF v5.x C + NimBLE + mbedTLS**) + **Flutter (Dart)** Owner App + **Python 3.11+ (`pytest`)** Reference Crypto & Attack Tests — 2-Week Sprint (14 Days)
+# Project: Offline Smart Lock for Short-Term Rentals (`Smart_Lock`)
+- **Mode:** `EMBEDDED_IOT_SECURITY` | **Security Level:** `RED`
+- **Domain:** Embedded IoT & Security / Offline-First Smart Lock (ESP32 BLE + Keypad + Offline Feistel Time-PIN)
+- **Stack:** ESP32-WROOM-32 (**ESP-IDF v5.x C + NimBLE + mbedTLS**) + **Flutter (Dart)** Owner App *(external repo)* + **Python 3.11+ (`pytest`)** Reference Crypto & HIL Tests
 
-## 1. Problem Statement & Target SLA
-- **Problem:** Short-term rental hosts (homestays, serviced apartments) face high manual key-handover costs, key loss/duplication risks, and unstable Wi-Fi at room doors.
-- **Reference Product:** `igloohome` (Deadbolt 2S / Mortise 2) — offline-first, BLE-managed, time-based PINs.
+## 1. Problem Statement & Core Architecture
+- **Problem:** Short-term rental hosts (homestays, serviced apartments) face manual key-handover costs, key duplication risks, and unstable Wi-Fi at room doors.
+- **Reference Product:** `igloohome` (Deadbolt 2S / Go) — offline-first, BLE-managed, time-based PINs.
 - **Input:**
-  - **Keypad (4×4):** Fixed-length numeric PINs without decoy prefix: **6 digits + `#`** (Master PIN) or **9 digits + `#`** (Offline Feistel Time-PIN: Duration / One-time / Permanent).
-  - **BLE (Owner-Only, `Max Bonds = 1`):** Hybrid-secured packets — OS Bonding (`LE SC` + 6-digit OLED Passkey + `ENC_MITM`) + Application Layer `Encrypt-then-MAC` (`AES-128-CBC` + `HMAC-SHA256` + 16B `Nonce`).
-- **Output:**
-  - Lock actuator state (Servo MG996R with MOSFET power cut + 5s Auto-Relock via Reed Switch), Buzzer/LED feedback, SSD1306 OLED status, and 20B Hash-Chained Circular Audit Log (200 entries in NVS).
-  - Flutter Owner App: Verified hash-chained audit logs mapped to guest identities (`pin_short_id`), battery voltage (`mV`), and security alerts.
-- **Performance Budget (NFRs):**
-  - Unlock response latency: `< 1.0s` from `#` Confirm key press to bolt actuation (`NFR-01`).
-  - BLE sync latency: `< 5.0s` for a batch of 50 audit log entries (6 records/page, ~9 pages at `MTU >= 185B`) (`NFR-01`).
-  - Storage: `200` circular audit log entries (`20B/entry`), `<= 199` Active Whitelist `W`, `<= 32` Used One-time `U`, `<= 32` Blacklist `B` (`NFR-03`).
-  - Algorithm parity: `100%` byte-for-byte match across C (ESP32), Dart (Flutter), and Python (Reference) via shared JSON Test Vectors (`NFR-04`).
+  - **Keypad:** Fixed-length numeric PINs without decoy prefix — **6 digits + `#`** (Master PIN, PBKDF2) or **9 digits + `#`** (Offline 30-bit Feistel Time-PIN: Duration / One-time / Permanent).
+  - **BLE (Owner-Only, `Max Bonds = 1`):** 2-layer security — Link-layer Bonding (`LE SC` + 6-digit OLED Passkey + `ENC_MITM`) + Application-layer `Encrypt-then-MAC` (`AES-128-CBC` + `HMAC-SHA256` + 16B single-use `Nonce`).
+- **Output:** Lock actuation, SSD1306 OLED status, Buzzer feedback, and 20B SHA-256 Hash-Chained Circular Audit Log (200 entries in NVS + `anchor_chain_hash[8B]`).
 
-## 2. Logic Flow
-### Offline Access & Verification Flow
-`[Keypad Input (6d Master / 9d Time-PIN + #)]` -> `[Lockout & RTC Integrity Check]` -> `[PBKDF2 Master Check OR Feistel 30-bit Phase 1 (U/B/W) -> Phase 2 (24h Window)]` -> `[MOSFET + Servo Unlock + 20B Hash-Chained Log + 5s Auto-Relock]`
+### Logic Flow
+- **Offline PIN:** `[Keypad (6d / 9d + #)]` -> `[Lockout & DS3231 RTC Integrity Check]` -> `[PBKDF2 OR Feistel Phase 1 (B -> U -> W) -> Phase 2 (24h Window)]` -> `[Unlock + Audit Log]`
+- **BLE Owner Sync:** `[Flutter App]` <-> `[LE SC + OLED Passkey]` <-> `[CMD_HELLO -> 16B Nonce]` <-> `[AES-128-CBC + HMAC-SHA256]` <-> `[Unlock, Sync RTC, Blacklist PIN, Get Logs, Unpair]`
 
-### BLE Management & Sync Flow
-`[Flutter Owner App]` <-> `[OS Bonding (LE SC + OLED Passkey)]` <-> `[CMD_HELLO -> 16B Nonce]` <-> `[AES-128-CBC + HMAC-SHA256]` <-> `[Unlock, Sync RTC, Blacklist PIN, Pull 20B Hash-Chained Logs, Unpair]`
+## 2. Consolidated Repo Map
+- **`SPEC.md`**: Single source of truth (includes merged v1.0 decision baseline & tracked drift notes).
+- **`GEMINI.md`**: Project workflow & agent execution rules.
+- **`Bao_cao_Cuoi_ky_SmartLock_HUST_v4.docx`**: Latest final engineering report (as-built v4).
+- **`firmware/`**: Active ESP-IDF v5.x firmware (`components/sl_hal/`, `components/sl_sec/`, `main/`, `host_tests/`).
+- **`tools/`**: Python reference crypto & vector generator (`ref_crypto/`), BLE HIL test (`hil_test/`), demo PIN CLI (`demo/`).
+- **`tests/vectors/crypto_vectors_v1.json`**: Shared cross-language JSON Test Vectors (C / Python / Dart).
+- **`docs/`**:
+  - `HARDWARE_AND_HAL.md`: Unified hardware wiring revisions, GPIO map & `sl_hal.h` API reference.
+  - `misra_deviations.md`: Unified MISRA-C:2012 coding standard, security rules & `sl_sec` deviation log.
+  - `HUONG_DAN_CHAY_DEMO.md`: Build, flash & demo execution guide.
+  - `ThietKeHeThong_FSM/`: `SoDoKhoiChucNang.md`, `ThietKe_FSM.md`, `images/`, `view_diagrams.html`.
+  - `diagrams/`: Draw.io XML & PNG figure sources for the final report.
+  - `report/`: `Smart_Lock_Presentation_HUST.pptx` & `Slide_Notes_Smart_Lock.md`.
 
-## 3. Repo Map & Commands
-- `SPEC.md`: Single source of truth for firmware, Flutter app, protocol, crypto, and hardware pinout (must be `STATUS: APPROVED` before editing source code).
-- `quyet_dinh_chot_spec_v1.md`: Finalized technical decision baseline (v1.0).
-- `docs/architecture.md`: System & 4-layer module architecture specification.
-- `problem/problem.md` & `problem/problem_12_12_2026.md`: Resolved design contradictions and active sprint implementation risks/edge cases.
-- `GEMINI.md`: Project execution rules & workflow discipline (`E -> P -> C -> C`).
-- `archinve/`: Original design reports, GATT/Feistel/API PDFs, and 17 reference papers.
-- **Test & Lint (Python Reference & Attack Suite):** `pytest tests/ -v`, `black --check src/ tests/`, `flake8 src/ tests/`
+## 3. Verification Commands
+- **Python reference & vector tests:** `pytest tools/ref_crypto/test_ref_crypto.py -v`
+- **C Host unit tests (`sl_sec`):** `make -C firmware/host_tests`
+- **ESP32 firmware build:** `idf.py -C firmware build`
+- **BLE HIL test:** `python3 tools/hil_test/test_ble_hil.py --device SLOCK-XXXX`
 
-## 4. Team & 14-Day Roadmap
-- **Member 1 (Hardware & ESP-IDF Drivers):** Verified ESP32-WROOM-32 pinout, Formex door model, isolated Servo power + MOSFET cut, HAL drivers on unified `driver/i2c_master.h` (SSD1306 OLED, DS3231 RTC + `OSF`), 4×4 Keypad + `EXT1`, Reed Switch (`50ms` debounce), Buzzer/LED, calibrated `ADC1`.
-- **Member 2 (Flutter Owner App & BLE Client):** Flutter app (`flutter_blue_plus`, `pointycastle`, `flutter_secure_storage`), Provisioning/Bonding UI, Offline 30-bit Feistel PIN generator, paginated BLE log sync + hash-chain verification, guest identity mapping & alerts.
-- **Member 3 (Lock FSM & NVS Storage):** Main FSM (`SLEEP`, `INPUT`, `VERIFY`, `UNLOCK`, `LOCKOUT`, `SETUP_PROVISION`, `BLE_SYNC`), 6d/9d routing, progressive `60s -> 300s` lockout, NVS sets (`W`/`U`/`B`), 200-entry circular hash-chained log + `anchor_chain_hash`, 5s Auto-Relock, 3-step `RTC_TAMPER` enforcement.
-- **Member 4 (Security, Crypto & Attack Testing):** `sl_crypto` & `sl_offline_pin` C modules (mbedTLS), BLE binary protocol framing, Python 3.11+ Reference Crypto Engine + JSON Test Vectors, and 4 attack test scenarios (`NFR-06`).
+## 4. Team Roles
+- **Member 1 (Hardware & ESP-IDF HAL):** Pinout, wiring, `sl_hal` drivers (`i2c_master`, SSD1306, DS3231, Keypad, Motor, Buzzer, Deep-sleep).
+- **Member 2 (Flutter Owner App):** `flutter_blue_plus`, `pointycastle`, `flutter_secure_storage` (external repo).
+- **Member 3 (Core FSM & System Architecture):** `lock_fsm` (7 states), `app_ble_bridge`, `RTC_TAMPER` orchestration, block diagrams.
+- **Member 4 (Security, Crypto, BLE & Testing):** `sl_sec` (`sl_crypto`, `sl_offline_pin`, `sl_ble_proto`, `sl_ble_gatt`, `sl_storage_nvs`), Python ref engine, test vectors & attack tests.
 
-## 5. Known Risks & Mitigations
-- **BLE Bonding/Unpair Quirks (`flutter_blue_plus` + NimBLE):** Spike Passkey Bonding + `CMD_UNPAIR` on the demo Android device on Day 1–2; see `problem/problem_12_12_2026.md`.
-- **ESP32 Hardware Traps (`ADC2`/BLE, `EXT1` wakeup, Strapping pins):** Enforced via verified GPIO pinout table in `SPEC.md` (`ADC1` only for battery, non-strapping pins for keypad).
-- **BLE Replay / Tampering (`FR-11`):** Mitigated by OS Bonding (`LE SC` + `ENC_MITM`) + single-use 16B `Nonce` (`< 10s`), `AES-128-CBC`, and constant-time `HMAC-SHA256`.
-- **Brute Force (`FR-12`):** Mitigated by progressive lockout (`60s -> 300s` after 5 consecutive failures) + buzzer alarm.
-- **RTC Tampering (`FR-14`):** Mitigated by I2C check + DS3231 `OSF` flag + NVS monotonic watermark (`last_valid_utc`); blocks temporary codes & Phase 2 until authenticated `CMD_SYNC_TIME`.
-- **Audit Log Tampering (`FR-13`):** Mitigated by 20B `SHA-256` hash-chained logs + `anchor_chain_hash[8B]` verified on Flutter App during BLE sync.
-- **Servo MG996R Voltage Drop (`FR-02`):** Isolated 5V/3A Servo rail + `>= 1000 µF` bulk capacitor + MOSFET power cut (0 mA holding current).
+> [!NOTE]
+> Hardware wiring currently has 3 tracked revisions (active `sl_hal` TTP229 vs Dec 18 3×4 vs Report v4 streamlined). See `docs/HARDWARE_AND_HAL.md` and `SPEC.md` §10.2 before modifying firmware.

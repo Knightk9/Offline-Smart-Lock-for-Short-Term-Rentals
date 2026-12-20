@@ -237,3 +237,24 @@
    - **Attack 3 (Audit Log Tampering):** Modifying 1 byte of a stored NVS log entry -> Flutter App hash-chain verifier immediately flags corruption.
    - **Attack 4 (DS3231 RTC Tampering):** Removing CR2032 battery (`OSF == 1`) or rolling clock backward -> `0x08 RTC_TAMPER` logged, `Duration`/`One-time` PINs blocked, `Permanent`/Master/BLE still operational until `CMD_SYNC_TIME`.
 3. **Day 1–2 BLE Bonding Spike:** Verify `ESP32 NimBLE (LE SC + Passkey + ENC_MITM) <-> Flutter (flutter_blue_plus)` full `Provision -> Unlock -> Unpair -> Re-Provision` loop on target Android phone before UI development.
+
+---
+
+## 10. Consolidated Decision Log & Known Version Drift *(merged from `quyet_dinh_chot_spec_v1.md`)*
+
+### 10.1 Locked v1.0 Design Decisions (Rationale)
+1. **Endianness Split:** Little-Endian for BLE wire payloads & NVS structs (native to BLE GATT/ESP32/ARM); Big-Endian for HKDF/HMAC/Feistel inputs (RFC/NIST byte order).
+2. **Removed `K_TOTP (20B)` & Decoy PIN:** Replaced completely by `K_PIN (32B)` (`HKDF info = "PIN_FEISTEL_V1"`) and fixed-length PIN routing (`6 digits + #` = Master PIN, `9 digits + #` = Offline Time-PIN).
+3. **Provisioning Seed Origin:** **ESP32** generates `Master_Seed (32B)` via HW TRNG (`esp_fill_random`) and returns `master_seed || confirm_nonce || device_id (52B)` in `RESP_PROVISION_SEED`; App proves possession via `CMD_PROVISION_CONFIRM`.
+4. **Explicit Crypto API Parameters:** `sl_crypto_etm_encrypt/decrypt` expose explicit `iv[16]`; Dart `encryptBleFrame/decryptBleFrame` expose explicit `nonce[16]` and `flags`.
+5. **Feistel Compile-Time Configuration:** `use_cycle_walking = true`, `enable_variance = false` (`V = 1`) to maximize `AuthTag = 17-bit` (`FAR ≈ 1/62,893`, median brute-force time `≈ 21.8 days` under `300s` lockout).
+6. **Hardware Trust Boundary:** Zero plaintext unlock commands over UART/Serial; all verification runs inside ESP32.
+
+### 10.2 Open Drift Items to Reconcile in Next SPEC Revision
+*(Tracked transparently between `SPEC.md` v1.0, active `firmware/`, and `Bao_cao_Cuoi_ky_SmartLock_HUST_v4.docx` — **do not edit firmware until resolved**)*
+- **Hardware Revision (3 variants):** See unified table in [HARDWARE_AND_HAL.md](docs/HARDWARE_AND_HAL.md) (`SPEC.md` §7 lists Servo MG996R + 4×4; active `sl_hal` uses TTP229 + N20/TB6612 + MOSFET/Reed/ADC/LED; Report v4 uses 3×4 matrix + N20/TB6612 + Buzzer only without MOSFET/Reed/ADC/LED/mechanical key).
+- **RTC Forward-Jump Threshold:** Earlier decision log wrote **`> 30 days`**, while `SPEC.md` §5 and Report v4 specify **`> 365 days`**.
+- **Minute-58 Clock-Skew Compensation (`T + 1`):** Documented in Report v4 (add next hour candidate when `minute >= 58` in Phase 2); not yet reflected in `SPEC.md` §6.
+- **BLE Reconnect Timing Mitigation (Android + NimBLE):** Documented in Report v4 Ch. IV §2.7 (ESP32 defers security & conn-param requests until post-encryption; Android delays 500 ms then serializes discover → notify → MTU 247); not yet added to `SPEC.md` §3.
+- **Affected Fields When Dropping Peripherals:** `batt_mv` (`RESP_OK` & BLE Audit Log), `0x09 DOOR_FORCED_OPEN`, Reed-based 5s Auto-Relock, and `0x07 ERR_MOTOR_JAM` (no limit switch on GA12-N20).
+- **Unlisted Persistent State & Defaults:** NVS storage slot for `lockout_until_utc`, default Master PIN behavior after real Provisioning (vs `SL_DEMO_MODE`), and Flutter local DB (`AES-256-GCM`) specification.

@@ -3,84 +3,74 @@
 * **Dự án:** Khóa Cửa Thông Minh Ngoại Tuyến cho Lưu Trú Ngắn Hạn (*Offline Smart Lock for Short-Term Rentals*)
 * **Phân hệ:** Thiết kế Kiến trúc Chức năng & Tích hợp Hệ thống (Thành viên 3)
 * **Mức độ bảo mật:** `RED`
-* **Tài liệu tham chiếu:**
-  * `SPEC.md` v1.0 (§1–§8) & `quyet_dinh_chot_spec_v1.md` v1.0
-  * `docs/PhanCung_ThuVienDriver/DacTaPhanCung_SoDoChan.md`
-  * `docs/PhanCung_ThuVienDriver/ThuVienDriver_GiaoTiepAPIHAL.md`
-  * `firmware/components/sl_sec/include/` (`sl_types.h`, `sl_crypto.h`, `sl_offline_pin.h`, `sl_ble_proto.h`, `sl_ble_gatt.h`, `sl_storage.h`)
-  * `rule.md` (MISRA-C:2012) & `docs/misra_deviations.md`
+* **Tài liệu tham chiếu:** `SPEC.md` v1.0, `quyet_dinh_chot_spec_v1.md` v1.0, `firmware/components/sl_sec/include/`, `firmware/components/sl_hal/include/`, `rule.md`
 
----
-
-> **Ghi chú đồng bộ phần cứng thực tế:** Thiết kế dưới đây bám sát cấu hình phần cứng đã chốt tại `DacTaPhanCung_SoDoChan.md` và `ThuVienDriver_GiaoTiepAPIHAL.md` (bàn phím cảm ứng 16 phím **TTP229**, cơ cấu chốt **Động cơ GA12-N20 6V + Cầu H TB6612FNG + MOSFET cắt nguồn IRF9540N/C1815**, cảm biến cửa **Reed Switch MC-38**, nguồn cách ly **6V / 3.3V**), đồng thời ánh xạ trực tiếp tới bộ API firmware `sl_sec` đã triển khai trên `ESP-IDF v5.x`.
+> **Cấu hình phần cứng hiện hành (đã tinh gọn):**
+>
+> * **Giữ lại:** `ESP32-WROOM-32` (cấp nguồn trực tiếp qua USB Type-C / 3.3V trên bo), **Bàn phím ma trận 4×4 V1 — Phím dán (`PVX83288`, 77×69 mm, cáp 88 mm, 8 chân, đấu nối dạng 3×4)**, **OLED SSD1306 (I2C)**, **DS3231 RTC (I2C)**, **Động cơ GA12-N20 + Cầu H TB6612FNG**, **Còi chip 5V + C1815**, **Nút Setup (`GPIO 36`)**, và bộ nhớ **NVS Flash nội bộ** trên ESP32.
+> * **Đã lược bỏ:** Khối nguồn cách ly / mạch tiết kiệm năng lượng (pin 6V, diode, đo áp pin `ADC1` / `GPIO 34`, MOSFET `IRF9540N` cắt nguồn, cổng USB dự phòng), 2 đèn LED Xanh/Đỏ, chìa cơ, và cảm biến cửa **Reed Switch MC-38** (bỏ chức năng chống cậy cửa `DOOR_FORCED_OPEN`).
 
 ---
 
 ## 1. Sơ Đồ Khối Chức Năng Tổng Thể Hệ Thống
 
-Để tránh rối mắt khi trình bày, kiến trúc hệ thống được mô tả theo hướng **từ tổng quan đến chi tiết (Top-Down)**: bắt đầu từ **Mức 0** gồm 6 khối chức năng lớn, sau đó mở rộng sang **Mức 1** với đầy đủ chân GPIO, mạch nguồn và ranh giới tin cậy phần cứng.
+Hệ thống có **3 ngõ vào trực tiếp**:
 
-### 1.1. Sơ đồ khối tổng quan (Mức 0 — Tóm tắt 6 khối lớn)
+1. **Bàn phím ma trận 3×4 (Chủ nhà / Khách):** nhập mã chủ 6 số hoặc mã ngoại tuyến 9 số.
+2. **Flutter Owner App (BLE):** ghép đôi, mở khóa trực tiếp, đồng bộ giờ, thu hồi mã, tải nhật ký, hủy ghép đôi.
+3. **Nút Setup mặt trong (`GPIO 36`):** nhấn giữ ≥ 3s để vào chế độ ghép đôi / đặt lại khóa.
+
+### 1.1. Sơ đồ khối tổng quan (Mức 0)
 
 ![Sơ đồ khối chức năng tổng quan hệ thống Smart_Lock (Mức 0)](images/01_so_do_khoi_tong_quan.png)
 
-### 1.2. Sơ đồ khối chi tiết toàn hệ thống (Mức 1 — Kèm GPIO & Ranh giới tin cậy)
+### 1.2. Sơ đồ khối chi tiết (Mức 1 — Kèm GPIO & Ranh giới tin cậy)
 
-Sơ đồ dưới đây mở rộng chi tiết từng khối ở Mức 0: từ ứng dụng di động chủ nhà (Flutter Owner App), kênh truyền BLE hai lớp bảo mật, 4 lớp phần mềm trong ESP32-WROOM-32, cho đến từng linh kiện ngoại vi, chân GPIO và mạch nguồn cách ly.
-
-![Sơ đồ khối chi tiết toàn hệ thống & Ranh giới tin cậy phần cứng (Mức 1)](images/02_so_do_khoi_chi_tiet.png)
+![Sơ đồ khối chi tiết toàn hệ thống & ranh giới tin cậy (Mức 1)](images/02_so_do_khoi_chi_tiet.png)
 
 ---
 
 ## 2. Kiến Trúc Phần Mềm 4 Lớp Trong Firmware ESP32
 
-Firmware trên ESP32-WROOM-32 được phân tách nghiêm ngặt thành **4 lớp độc lập** nhằm cô lập dữ liệu mật mã (`Master_Seed`, `K_ENC`, `K_MAC`, `K_PIN`), tuân thủ MISRA-C (không cấp phát động, không vòng phụ thuộc chéo) và cho phép kiểm thử đơn vị lớp bảo mật trên máy chủ (`PLATFORM=HOST`).
+Firmware trên ESP32-WROOM-32 (`ESP-IDF v5.x`) chia thành **4 lớp độc lập** theo chiều gọi từ trên xuống, cô lập dữ liệu mật mã (`Master_Seed`, `K_ENC`, `K_MAC`, `K_PIN`) và không dùng cấp phát động (MISRA-C).
 
-![Kiến trúc phần mềm 4 lớp trong Firmware ESP32-WROOM-32](images/03_kien_truc_firmware_4_lop.png)
-
----
-
-## 3. Đặc Tả Chi Tiết Từng Khối Chức Năng
-
-### 3.1 Nhóm Khối Phần Cứng & HAL (Lớp 1 — `sl_hal.h`)
-
-|     STT     | Khối chức năng                             | Phần cứng & Chân GPIO                                                                                  | Đầu vào / Đầu ra                                                                                                                                                                    | Giao diện API (`sl_hal.h`)                                                                                           | Yêu cầu kỹ thuật & Bảo vệ                                                                                                                           |
-| :----------: | :-------------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **H1** | **Nguồn cách ly 2 nhánh & Đo pin**  | Pin 6V (4×1.5V) + tụ $\ge 1000\,\mu\text{F}$; USB-C 5V + 1N5819; LDO 3.3V; `GPIO 34` (`ADC1_CH6`) | **Vào:** Điện áp pin qua cầu phân áp 1/2.**Ra:** Nguồn 3.3V sạch (MCU/RTC/OLED), nguồn 6V động lực, `batt_mv` (`uint16_t`).                                 | `sl_hal_battery_read_mv()`                                                                                            | Dùng riêng `ADC1` (không dùng `ADC2` tránh xung đột BLE); tụ lọc 100 nF chống nhiễu ADC.                                                   |
-| **H2** | **Bàn phím cảm ứng & Đánh thức** | TTP229 (16 phím, jumper `TP2`); `GPIO 25` (SCL), `GPIO 26` (SDO — RTC GPIO)                       | **Vào:** Tín hiệu chạm phím từ người dùng.**Ra:** Ký tự `'0'..'9'`, `'*'`, `'#'` hoặc xung đánh thức `EXT0`/`EXT1`.                                 | `sl_hal_keypad_get_key()`, `sl_hal_enter_deep_sleep()`                                                              | Quét non-blocking 2 dây (~60 LOC), không dùng thư viện ngoài để tối ưu dòng ngủ sâu.                                                        |
-| **H3** | **Đồng hồ thời gian thực (RTC)**   | DS3231 (pin dự phòng CR2032); Bus I2C chung `GPIO 21` (SDA), `GPIO 22` (SCL)                        | **Vào:** Lệnh đọc giờ hoặc đồng bộ UTC mới.**Ra:** `unix_utc` (UTC+0), trạng thái I2C ACK và cờ `OSF` (bit 7 thanh ghi `0x0F`).                          | `sl_hal_rtc_get_utc()`, `sl_hal_rtc_set_utc()`, `sl_hal_rtc_is_healthy()`                                         | Chia sẻ chung handle `driver/i2c_master.h` với OLED; lỗi I2C hoặc `OSF == 1` phải trả mã lỗi ngay để kích hoạt `RTC_TAMPER`.            |
-| **H4** | **Hiển thị OLED**                     | SSD1306 128×64 I2C; Bus I2C chung `GPIO 21/22`                                                         | **Vào:** Chuỗi văn bản 3 dòng, Passkey 6 số, cờ lỗi RTC.**Ra:** Giao diện trạng thái, dấu `*` che PIN, Passkey ghép nối, cảnh báo `RTC ERR - SYNC BLE`.  | `sl_hal_oled_clear()`, `sl_hal_oled_print_line()`, `sl_hal_oled_show_passkey()`, `sl_hal_oled_show_rtc_error()` | Dùng `espressif/esp_lcd_ssd1306` với font bitmap 8×8 nội bộ (không dùng LVGL để giữ RAM cho NimBLE).                                          |
-| **H5** | **Cơ cấu chốt cửa & Cắt nguồn**   | C1815 + P-MOSFET IRF9540N (`GPIO 19`); TB6612FNG (`GPIO 13, 14, 18, 27`); Động cơ GA12-N20 6V      | **Vào:** Lệnh mở chốt / đóng chốt.**Ra:** Hành trình rút/đẩy chốt cơ khí; trạng thái chốt `is_unlocked`.                                                 | `sl_hal_lock_unlock()`, `sl_hal_lock_lock()`, `sl_hal_lock_is_unlocked()`                                         | Chỉ bật MOSFET (`GPIO 19 = HIGH`) và `STBY` trong thời gian hành trình; cắt nguồn ngay sau khi xong để dòng giữ = `0 mA`.               |
-| **H6** | **Cảm biến cửa & Nút Setup**        | Reed Switch MC-38 (`GPIO 35`); Tactile Switch Setup mặt trong (`GPIO 36/VP`)                         | **Vào:** Từ trường khung cửa / thao tác nhấn nút mặt trong.**Ra:** `door_closed` (đã lọc nhiễu), `setup_pressed` (`Active LOW`).                          | `sl_hal_door_is_closed()`, `sl_hal_setup_btn_pressed()`                                                             | Hai chân input-only bắt buộc có trở kéo lên ngoài 10 kΩ; Reed Switch lọc debounce cố định `50 ms`; nút Setup cần giữ liên tục `3s`. |
-| **H7** | **Phản hồi Âm thanh & Đèn báo**   | Còi 5V + C1815 (`GPIO 23`); LED Xanh (`GPIO 16`), LED Đỏ (`GPIO 17`)                             | **Vào:** Mẫu bíp (`duration_ms`, `repeat`) và cờ bật/tắt LED.**Ra:** Âm báo phím, xác nhận mở cửa, báo lỗi, còi hú `LOCKOUT` / `DOOR_FORCED_OPEN`. | `sl_hal_buzzer_beep()`, `sl_hal_led_set()`                                                                          | Còi 5V tách dòng kích qua transistor C1815 tránh quá tải dòng GPIO ESP32.                                                                         |
+![Kiến trúc phần mềm 4 lớp trong firmware ESP32-WROOM-32](images/03_kien_truc_firmware_4_lop.png)
 
 ---
 
-### 3.2 Nhóm Khối Bảo Mật, Lưu Trữ & Giao Thức (Lớp 2 & Lớp 3 — `sl_sec`)
+## 3. Đặc Tả Các Khối Chức Năng Chính
 
-|     STT     | Khối chức năng                                  | Module Firmware                             | Chức năng cốt lõi                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | API chính giao tiếp với FSM                                                                                                                                                                                             |
-| :----------: | :------------------------------------------------- | :------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **S1** | **Động cơ Mật mã (Crypto Engine)**      | `sl_crypto.c` / `sl_crypto.h`           | Dẫn xuất 3 khóa độc lập `K_ENC (16B)`, `K_MAC (32B)`, `K_PIN (32B)` bằng HKDF-SHA256 từ `Master_Seed (32B)` và `salt = uint32_BE(device_id)`; sinh số ngẫu nhiên HW TRNG; mã hóa/xác thực Encrypt-then-MAC (`AES-128-CBC + HMAC-SHA256`); băm Master PIN (`PBKDF2-HMAC-SHA256`, 10.000 vòng); so sánh hằng thời gian và xóa RAM nhạy cảm.                                                                                                                                                                                                                                                                                  | `sl_crypto_derive_keys()`, `sl_crypto_random_bytes()`, `sl_crypto_etm_encrypt()`, `sl_crypto_etm_decrypt()`, `sl_crypto_pbkdf2_sha256()`, `sl_crypto_ct_equal()`                                               |
-| **S2** | **Xác thực Offline Time-PIN & Master PIN** | `sl_offline_pin.c` / `sl_offline_pin.h` | - **Master PIN (6 số):** Kiểm tra PBKDF2 hằng thời gian, luôn hoạt động kể cả khi `rtc_trusted == false`.- **Offline Time-PIN (9 số):** Tính `PinHash_8B`, kiểm tra **Pha 1** trên NVS theo thứ tự `B (Blacklist) -> U (Used OTP) -> W (Whitelist)` (< 1 ms); nếu chưa kích hoạt và `rtc_trusted == true`, chạy **Pha 2** giải mã thử Feistel 30-bit 6 vòng + Cycle-Walking trong cửa sổ lùi 24 giờ (`delta = 0..23`, hỗ trợ `delta = -1` khi phút $\ge 58$).- **Chống Brute-Force:** Quản lý bộ đếm sai liên tiếp và khóa lũy tiến `60s -> 300s` sau mỗi 5 lần sai. | `sl_pin_init()`, `sl_pin_verify()`, `sl_master_pin_verify()`, `sl_pin_revoke()`, `sl_pin_reset_lockout()`, `sl_pin_deinit()`                                                                                   |
-| **S3** | **Giao thức BLE Ứng dụng & Audit Log**    | `sl_ble_proto.c` / `sl_ble_proto.h`     | Đóng/mở khung BLE v1.0 (Header 4B + IV 16B + Ciphertext + HMAC 16B), chống phát lại bằng `Nonce 16B` dùng 1 lần (`< 10s`), hỗ trợ Fallback Chunking 2 byte khi `MTU < 185B`, giới hạn 3 lần sai HMAC liên tiếp (`ERR_RATE_LIMITED`), phân phối 9 Opcode qua bảng callback `sl_ble_callbacks_t`, và ghi nhật ký chuỗi băm 20B (`sl_audit_log_append`).                                                                                                                                                                                                                                                                         | `sl_ble_init()`, `sl_ble_on_connect()`, `sl_ble_on_disconnect()`, `sl_ble_on_mtu_changed()`, `sl_ble_on_rx_chunk()`, `sl_ble_set_runtime_state()`, `sl_ble_set_provision_state()`, `sl_audit_log_append()` |
-| **S4** | **GATT Server & Quản lý Bonding**          | `sl_ble_gatt.c` / `sl_ble_gatt.h`       | Khởi tạo ngăn xếp NimBLE (`LE SC` + 6-digit Passkey trên OLED + `ENC_MITM`, `Max Bonds = 1`), công bố dịch vụ Tunnel GATT (`RX_CMD` / `TX_RESP`) cùng Manufacturer Data `0xFFFF \|\| StateFlag` (`0x00` Setup / `0x01` Normal), xóa toàn bộ bond khi `CMD_UNPAIR`.                                                                                                                                                                                                                                                                                                                                                                   | `sl_ble_gatt_init()`, `sl_ble_gatt_send_notify()`, `sl_ble_gatt_clear_bonds()`                                                                                                                                       |
-| **S5** | **Lưu trữ Bền vững (NVS Storage)**       | `sl_storage_nvs.c` / `sl_storage.h`     | Hiện thực bảng hàm `sl_storage_if_t` trên NVS Flash: lưu `Master_Seed`, `device_id`, `salt + hash` Master PIN, `last_valid_utc` & `rtc_trusted`, `anchor_chain_hash[8B]`, vòng đệm Audit Log (`200 x 20B`), Whitelist `W` (`199 x 16B`), Used OTP `U` (`32 x 12B`), Blacklist `B` (`32 x 12B`). Không bao giờ lưu bản rõ PIN.                                                                                                                                                                                                                                                                                           | `sl_storage_esp_nvs_get()` và 22 hàm thành viên của `sl_storage_if_t`                                                                                                                                             |
+### 3.1 Nhóm Phần Cứng & HAL (Lớp 1 — `sl_hal.h`)
+
+|     Mã     | Khối chức năng                   | Phần cứng & Chân GPIO                                                                                                  | Chức năng & Ghi chú kỹ thuật                                                                                      |
+| :----------: | :---------------------------------- | :------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------- |
+| **H1** | **Bàn phím & Đánh thức** | Bàn phím ma trận 4×4 V1 phím dán (`PVX83288`, đấu 3×4): Hàng `GPIO 4, 16, 17, 25`; Cột `GPIO 26, 32, 33` | Nhận phím `0–9`, `*`, `#` (bỏ cột A–D). 3 cột thuộc miền RTC để đánh thức `EXT1` từ Deep-sleep. |
+| **H2** | **Đồng hồ RTC**            | DS3231 (pin CR2032); Bus I2C chung `GPIO 21` (SDA), `GPIO 22` (SCL)                                                   | Cung cấp `unix_utc` và cờ `OSF` (thanh ghi `0x0F`) cho xác minh mã theo giờ.                               |
+| **H3** | **Hiển thị OLED**           | SSD1306 128×64; Bus I2C chung `GPIO 21/22`                                                                             | Hiển thị trạng thái nhập mã, Passkey 6 số khi ghép đôi, cảnh báo lỗi đồng hồ (`RTC ERR - SYNC BLE`). |
+| **H4** | **Cơ cấu chốt cửa**       | TB6612FNG (`GPIO 13, 14, 18, 27`) + Động cơ GA12-N20                                                                 | Đóng/mở chốt 2 chiều theo thời gian hành trình cố định; đưa `STBY` về `LOW` khi chốt đứng yên.   |
+| **H5** | **Nút Setup mặt trong**     | Nút nhấn (`GPIO 36/VP`, kéo lên ngoài 10 kΩ, Active LOW)                                                          | Nhấn giữ ≥ 3s để xóa liên kết cũ và vào chế độ khởi tạo ghép đôi (`SETUP_PROVISION`).             |
+| **H6** | **Còi báo hiệu**           | Còi chip 5V + transistor C1815 (`GPIO 23`)                                                                             | Phát nhịp âm phân biệt hợp lệ, sai mã và cảnh báo khóa tạm thời (thay cho 2 đèn LED đã bỏ).         |
+
+### 3.2 Nhóm Bảo Mật, Lưu Trữ & Giao Thức (Lớp 2 & 3 — `sl_sec`)
+
+|     Mã     | Khối chức năng                        | Module Firmware                        | Chức năng cốt lõi                                                                                                                                                                                                                |
+| :----------: | :--------------------------------------- | :------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **S1** | **Động cơ Mật mã**            | `sl_crypto.c/.h`                     | Dẫn xuất `K_ENC`, `K_MAC`, `K_PIN` bằng HKDF-SHA256 từ `Master_Seed`; TRNG; Encrypt-then-MAC (`AES-128-CBC + HMAC-SHA256`); PBKDF2-HMAC-SHA256 cho mã chủ; so sánh hằng thời gian & xóa RAM nhạy cảm.          |
+| **S2** | **Xác minh PIN & Chống dò mã** | `sl_offline_pin.c/.h`                | Phân luồng mã chủ 6 số (PBKDF2) và mã ngoại tuyến 9 số (Pha 1 tra `B → U → W` trên NVS; Pha 2 giải mã Feistel 30-bit 6 vòng + Cycle-Walking cửa sổ 24h). Khóa lũy tiến `60s → 300s` sau mỗi 5 lần sai.   |
+| **S3** | **Giao thức BLE & Audit Log**     | `sl_ble_proto.c/.h`                  | Đóng/mở khung BLE v1.0, chống phát lại bằng `Nonce 16B` dùng 1 lần (`< 10s`), hỗ trợ phân mảnh khi `MTU < 185B`, ngắt sau 3 lần sai xác thực, ghi nhật ký chuỗi băm SHA-256 (20B/bản ghi).               |
+| **S4** | **GATT Server & Bonding**          | `sl_ble_gatt.c/.h`                   | Ngăn xếp NimBLE (`LE SC` + Passkey 6 số + `ENC_MITM`, `Max Bonds = 1`), dịch vụ Tunnel GATT (`RX_CMD` / `TX_RESP`), xóa bond khi `CMD_UNPAIR`.                                                                     |
+| **S5** | **Lưu trữ NVS Flash**            | `sl_storage_nvs.c`, `sl_storage.h` | Nằm trong Flash nội bộ ESP32: lưu `Master_Seed`, `device_id`, hash mã chủ, `last_valid_utc`, `rtc_trusted`, `anchor_chain_hash[8B]`, vòng đệm Log (`200×20B`), danh sách `W` (199), `U` (32), `B` (32). |
+
+### 3.3 Khối Điều Phối Trung Tâm — Core FSM (Lớp 4 — `firmware/main/`)
+
+* **`lock_fsm.c/.h`:** Quản lý 7 trạng thái (`SLEEP`, `INPUT`, `VERIFY`, `UNLOCK`, `LOCKOUT`, `SETUP_PROVISION`, `BLE_SYNC`), fail-safe ở nhánh `default:`.
+* **Bộ đệm & Phân luồng PIN:** Nhận tối đa 9 số (`*` xóa, `#` xác nhận); tách `6 số` (Master) và `9 số` (Offline); xóa trắng buffer sau `VERIFY`.
+* **Kiểm tra đồng hồ DS3231 (`RTC_TAMPER`):** Kiểm tra lỗi I2C, cờ `OSF` và tính đơn điệu so với `last_valid_utc` trên NVS khi khởi động và trước khi xác minh mã.
+* **Điều khiển chốt & Cầu nối BLE (`app_ble_bridge.c/.h`):** Kích hoạt đóng/mở chốt theo thời gian hành trình và nối các callback lệnh BLE (`unlock`, `sync_time`, `get_logs`, `change_master_pin`, `blacklist_pin`, `unpair`) với FSM/HAL.
 
 ---
 
-### 3.3 Khối Điều Phối Trung Tâm — Core FSM (Lớp 4 — Thành viên 3)
-
-| Khối con                                      | Trách nhiệm chính                                                                                                                                                                                                                                                                                                                                  | Dữ liệu sở hữu (Cấp phát tĩnh)                                                 |
-| :--------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
-| **Bộ điều khiển FSM (`lock_fsm`)** | Quản lý vòng đời khóa qua 7 trạng thái chốt cứng, chuyển trạng thái tất định theo sự kiện (phím bấm, BLE, cảm biến cửa, nút Setup, timer) và luôn fail-safe ở nhánh `default:`.                                                                                                                                         | `current_state`, `prev_state`, `provisioned`, `ble_connected`, `adv_active` |
-| **Bộ đệm & Phân luồng PIN**         | Thu nhận phím từ `sl_hal_keypad_get_key()` tối đa `9` chữ số, hỗ trợ `*` xóa bộ đệm, `#` xác nhận, tự động hủy sau `10s` không thao tác; phân luồng rạch ròi `6 chữ số + #` (Master PIN) và `9 chữ số + #` (Offline PIN); xóa sạch buffer PIN bằng `mbedtls_platform_zeroize()` ngay sau `VERIFY`. | `pin_buf[10]`, `pin_len`, `last_key_ms`                                         |
-| **Giám sát `RTC_TAMPER` 3 bước**   | Chạy khi khởi động (`BOOT`), trước mỗi lần vào `VERIFY` và định kỳ mỗi 1 giờ khi hoạt động: kiểm tra I2C ACK, cờ `OSF`, đối chiếu `now_utc` với `last_valid_utc`, ngưỡng `SL_RTC_MIN_VALID_UTC (2026-01-01)` và ngưỡng nhảy tương lai `SL_RTC_MAX_FUTURE_JUMP_SEC (365 ngày)`.                         | `rtc_trusted`, `last_valid_utc`, `last_watermark_ms`                            |
-| **Bộ điều khiển Cửa & Auto-Relock** | Kích hoạt `sl_hal_lock_unlock()`, giám sát `sl_hal_door_is_closed()`, kích hoạt bộ đếm `5 giây` kể từ khi cửa đóng kín rồi gọi `sl_hal_lock_lock()`. Khi khóa đang đóng chốt mà Reed Switch báo cửa mở bất thường -> ghi sự kiện `0x09 (DOOR_FORCED_OPEN)` và hú còi cảnh báo.                         | `bolt_unlocked`, `relock_timer_start_ms`, `door_opened_since_unlock`            |
-| **Cầu nối Callback BLE**               | Gắn toàn bộ 7 callback ứng dụng trong `sl_ble_callbacks_t` (`on_provision_confirm`, `on_sync_time`, `on_unlock`, `on_get_logs`, `on_change_master_pin`, `on_blacklist_pin`, `on_unpair`) với FSM và HAL; cập nhật telemetry liên tục qua `sl_ble_set_runtime_state()`.                                                   | `sl_ble_ctx_t`, `sl_pin_ctx_t`, `sl_keyset_t`                                   |
-
----
-
-## 4. Luồng Dữ Liệu Chính Trong Hệ Thống (Data Flow)
+## 4. Luồng Dữ Liệu Chính (Data Flow)
 
 ### 4.1 Luồng Mở Khóa Ngoại Tuyến Bằng Bàn Phím (Offline PIN Flow)
 
@@ -92,11 +82,8 @@ Firmware trên ESP32-WROOM-32 được phân tách nghiêm ngặt thành **4 l�
 
 ---
 
-## 5. Ranh Giới Tin Cậy & Ràng Buộc An Toàn Thiết Kế
+## 5. Ranh Giới Tin Cậy & Ràng Buộc An Toàn
 
-1. **Ranh giới tin cậy (Trust Boundary):** Mọi thao tác tính khóa (`HKDF`), xác minh `PIN`, xác minh `Nonce`/`HMAC`, kiểm tra `RTC_TAMPER` và ra quyết định mở chốt thực thi **100% nội bộ bên trong ESP32**. Cổng UART/Serial (`CP2102`) tuyệt đối không tiếp nhận lệnh mở khóa plaintext.
-2. **Bảo vệ dữ liệu nhạy cảm trên RAM & NVS:**
-   * Không lưu bản rõ bất kỳ Offline PIN hay Master PIN nào trên NVS (chỉ lưu `PinHash_8B` và `PBKDF2` digest 32B).
-   * Mọi buffer tạm chứa phím nhập (`pin_buf`), `Master_Seed`, khóa phiên `K_T` phải được xóa sạch bằng `mbedtls_platform_zeroize()` ngay trước khi thoát trạng thái `VERIFY` hoặc `SETUP_PROVISION`.
-3. **Tính tất định bộ nhớ (MISRA-C Rule 20.4 & 16.2):** Toàn bộ ngữ cảnh (`lock_fsm_ctx_t`, `sl_pin_ctx_t`, `sl_ble_ctx_t`, các bảng `W`/`U`/`B`/Log) được cấp phát tĩnh hoàn toàn ở thời điểm biên dịch, không gọi `malloc()`/`free()` và không dùng đệ quy.
-4. **An toàn phần cứng nguồn điện:** Nhánh động cơ 6V cách ly hoàn toàn với nhánh điều khiển 3.3V và được cắt cứng bằng `IRF9540N` khi chốt đứng yên, đảm bảo chống sụt áp reset ESP32 (Brownout) và loại bỏ dòng rò tĩnh khi vào `SLEEP`.
+1. **Ranh giới tin cậy:** Mọi phép toán mật mã, xác minh PIN, kiểm tra `Nonce`/`HMAC` và quyết định mở chốt thực thi **100% nội bộ bên trong ESP32**; UART chỉ dùng để nạp/gỡ lỗi.
+2. **Bảo vệ dữ liệu nhạy cảm:** Không lưu bản rõ PIN trên NVS; xóa trắng buffer PIN, `Master_Seed` và khóa phiên `K_T` bằng `mbedtls_platform_zeroize()` ngay khi thoát `VERIFY` / `SETUP_PROVISION`.
+3. **Bộ nhớ tất định (MISRA-C):** Toàn bộ biến trạng thái và bảng `W`/`U`/`B`/Log cấp phát tĩnh, không dùng `malloc()`/`free()` hay đệ quy.

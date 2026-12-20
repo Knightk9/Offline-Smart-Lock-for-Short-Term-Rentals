@@ -89,10 +89,9 @@
     <h1>Smart_Lock — Trình xem & xuất ảnh sơ đồ (Resize tùy thích)</h1>
     <div class="controls">
       <select id="diagram-select">
-        <option value="overview">Mức 0 — Sơ đồ khối TỔNG QUAN (Gọn, 6 khối lớn)</option>
+        <option value="overview">Mức 0 — Sơ đồ khối TỔNG QUAN (Gọn, 5 khối lớn)</option>
         <option value="block">Mức 1 (Hình II.1) — Sơ đồ khối CHI TIẾT toàn hệ thống</option>
-        <option value="power">Chi tiết Khối 1 — Mạch nguồn cách ly 2 nhánh (6V / 3.3V)</option>
-        <option value="layers">Chi tiết Khối 3 (Hình III.1) — Kiến trúc Firmware 4 lớp ESP32</option>
+        <option value="layers">Chi tiết Khối 2 (Hình III.1) — Kiến trúc Firmware 4 lớp ESP32</option>
         <option value="pinflow">Luồng 4.1 — Mở khóa Offline PIN</option>
         <option value="bleflow">Luồng 4.2 — Quản trị & Đồng bộ Owner BLE</option>
       </select>
@@ -120,85 +119,52 @@
 
     const DIAGRAMS = {
       overview: `flowchart LR
-    EXT["Tác nhân bên ngoài\\n• Khách / Chủ nhà (PIN)\\n• Flutter Owner App (BLE)\\n• Nguồn cứu hộ USB-C & Chìa cơ"]
+    EXT["Tác nhân bên ngoài\\n• Khách / Chủ nhà (PIN)\\n• Flutter Owner App (BLE)"]
 
     subgraph LOCK["HỆ THỐNG KHÓA THÔNG MINH NGOẠI TUYẾN (Smart_Lock)"]
-        PWR["1. Khối Nguồn cách ly\\nPin 6V / LDO 3.3V\\nCắt nguồn MOSFET & Đo pin"]
-        IN["2. Khối Nhập liệu & Cảm biến\\nBàn phím TTP229\\nCảm biến cửa Reed & Nút Setup"]
-        MCU["3. Khối Điều khiển & Bảo mật\\nESP32-WROOM-32\\n(4 lớp: HAL / NVS / Security / FSM)"]
-        RTC["4. Khối Thời gian thực\\nDS3231 RTC + Pin CR2032\\n(Chống RTC_TAMPER)"]
-        UI["5. Khối Hiển thị & Cảnh báo\\nOLED SSD1306\\nCòi 5V & LED Xanh/Đỏ"]
-        ACT["6. Khối Chấp hành\\nCầu H TB6612FNG\\nĐộng cơ chốt GA12-N20"]
+        IN["1. Khối Nhập liệu\\nBàn phím 4×4 V1 phím dán (PVX83288, đấu 3×4)\\nNút cứng Setup mặt trong (GPIO 36)"]
+        MCU["2. Khối Điều khiển & Bảo mật\\nESP32-WROOM-32\\n(4 lớp: HAL / NVS Flash / Security / FSM)"]
+        RTC["3. Khối Thời gian thực\\nDS3231 RTC + Pin CR2032\\n(Chống RTC_TAMPER)"]
+        UI["4. Khối Hiển thị & Âm báo\\nOLED SSD1306\\nCòi chip 5V (C1815)"]
+        ACT["5. Khối Chấp hành\\nCầu H TB6612FNG\\nĐộng cơ chốt GA12-N20"]
     end
 
-    EXT -->|"Chạm phím"| IN
+    EXT -->|"Nhấn phím"| IN
     EXT <-->|"BLE LE SC + EtM"| MCU
-    EXT -.->|"Cứu hộ 5V"| PWR
-    PWR -->|"3.3V Logic"| MCU
-    PWR -->|"6V (qua MOSFET)"| ACT
-    IN --> MCU
+    IN -->|"GPIO / EXT1"| MCU
     MCU <-->|"Bus I2C chung"| RTC
     MCU -->|"Bus I2C / GPIO"| UI
-    MCU -->|"Điều khiển chốt"| ACT
-    EXT -.->|"Chìa cơ"| ACT`,
-
-      power: `flowchart LR
-    USB["USB-C 5V khẩn cấp\\n+ Diode 1N5819"] --> BAT["Pin 6V (4x 1.5V)\\n+ Tụ >= 1000 uF"]
-    BAT --> LDO["LDO 3.3V\\n(AMS1117 / HT7333)"]
-    LDO --> LOGIC["Nhánh 3.3V_LOGIC\\nESP32 + DS3231 + OLED"]
-    BAT --> DIV["Cầu phân áp 10k / 10k\\n+ Tụ 100 nF"] --> ADC["ESP32 ADC1_CH6\\n(GPIO 34 — Đo pin mV)"]
-    BAT --> MOS["High-Side Switch\\nC1815 + P-MOSFET IRF9540N"]
-    GPIO19["ESP32 GPIO 19\\n(HIGH=Bật / LOW=Ngắt 0 mA)"] --> MOS
-    MOS --> MOT["Nhánh 6V_MOTOR\\nTB6612FNG (VM) + GA12-N20"]`,
+    MCU -->|"Điều khiển chốt"| ACT`,
 
       block: `flowchart TB
     subgraph EXT["Môi trường bên ngoài (Ngoài vùng tin cậy)"]
         USER["Khách / Chủ nhà\\n(Nhập PIN 6 số hoặc 9 số + #)"]
         APP["Flutter Owner App\\n(BLE Client + Feistel Generator\\n+ Hash-Chain Verifier)"]
-        USB["Cổng nguồn khẩn cấp\\nUSB-C 5V (Diode 1N5819)"]
-        MECH["Chìa cơ dự phòng\\n(Mở cơ khí khẩn cấp)"]
-    end
-
-    subgraph PWR["Khối Nguồn Cách Ly 2 Nhánh"]
-        BAT["Bộ nguồn Pin 6V\\n(4x Pin 1.5V + Tụ >= 1000 uF)"]
-        LDO["Ổn áp tuyến tính 3.3V\\n(AMS1117-3.3 / HT7333)"]
-        MOSFET["Mạch cắt nguồn High-Side\\n(C1815 + P-MOSFET IRF9540N)"]
-        ADC_DIV["Cầu phân áp 10k / 10k\\n+ Tụ lọc 100 nF"]
     end
 
     subgraph TB["RANH GIỚI TIN CẬY PHẦN CỨNG (Mặt trong cửa — Trust Boundary)"]
         subgraph MCU["ESP32-WROOM-32 (ESP-IDF v5.x + NimBLE + mbedTLS)"]
-            FSM["Lớp 4: Core FSM & Điều phối\\n(7 Trạng thái, Auto-Relock 5s,\\nGiám sát RTC_TAMPER)"]
+            FSM["Lớp 4: Core FSM & Điều phối\\n(7 Trạng thái, Phân luồng PIN,\\nGiám sát RTC_TAMPER)"]
             SEC["Lớp 3: Bảo mật & Giao thức (sl_sec)\\n(sl_crypto, sl_offline_pin,\\nsl_ble_proto, sl_ble_gatt)"]
-            STOR["Lớp 2: Lưu trữ Bền vững (sl_storage)\\n(NVS Flash: Seed, PBKDF2, W/U/B,\\nAudit Log 200x20B, RTC State)"]
-            HAL["Lớp 1: Trừu tượng Phần cứng (sl_hal)\\n(I2C Master, TTP229, Motor PWM,\\nReed, Setup Btn, ADC1, OLED/Buzzer)"]
+            STOR["Lớp 2: Lưu trữ NVS Flash nội bộ (sl_storage)\\n(Seed, PBKDF2, W/U/B,\\nAudit Log 200x20B, RTC State)"]
+            HAL["Lớp 1: Trừu tượng Phần cứng (sl_hal)\\n(I2C Master, Keypad 3×4, TB6612FNG,\\nSetup Btn, OLED, DS3231, Còi 5V)"]
         end
 
-        subgraph SENS["Khối Nhập liệu, Cảm biến & Thời gian thực"]
-            KEYPAD["Bàn phím cảm ứng TTP229\\n(16 phím — GPIO 25/26, Wakeup)"]
+        subgraph SENS["Khối Nhập liệu & Thời gian thực"]
+            KEYPAD["Bàn phím ma trận 4×4 V1 phím dán\\n(PVX83288, đấu 3×4 — Hàng 4,16,17,25 / Cột 26,32,33)"]
             RTC["Đồng hồ thực DS3231\\n(I2C GPIO 21/22 + Pin CR2032\\n+ Cờ OSF chống tamper)"]
-            REED["Cảm biến cửa Reed MC-38\\n(GPIO 35 — Debounce 50 ms)"]
             SETUP_BTN["Nút cứng Setup mặt trong\\n(GPIO 36/VP — Giữ 3s)"]
         end
 
-        subgraph ACT["Khối Hiển thị, Cảnh báo & Chấp hành"]
+        subgraph ACT["Khối Hiển thị, Âm báo & Chấp hành"]
             OLED["Màn hình OLED SSD1306\\n(128x64 — Chung Bus I2C 21/22)"]
-            IND["Còi chip 5V (C1815 — GPIO 23)\\nLED Xanh (GPIO 16) / Đỏ (GPIO 17)"]
+            IND["Còi chip 5V (C1815 — GPIO 23)"]
             HBRIDGE["Cầu H TB6612FNG\\n(GPIO 13, 14, 18, 27)"]
-            MOTOR["Động cơ chốt GA12-N20 6V\\n(Đóng / Mở chốt cửa)"]
+            MOTOR["Động cơ chốt GA12-N20\\n(Đóng / Mở chốt theo hành trình)"]
         end
     end
 
-    USB --> BAT
-    BAT --> LDO
-    BAT --> MOSFET
-    BAT --> ADC_DIV
-    LDO --> MCU
-    LDO --> RTC
-    LDO --> OLED
-    MOSFET --> HBRIDGE
-
-    USER -->|"Chạm phím"| KEYPAD
+    USER -->|"Nhấn phím"| KEYPAD
     APP <-->|"BLE 4.2 LE SC + Passkey\\n+ EtM (AES-CBC + HMAC)"| SEC
 
     FSM <--> SEC
@@ -206,47 +172,43 @@
     FSM <--> HAL
     SEC <--> STOR
 
-    KEYPAD -->|"SCL/SDO + EXT0/EXT1"| HAL
+    KEYPAD -->|"GPIO / EXT1"| HAL
     RTC <-->|"I2C Master (0x68)"| HAL
-    REED -->|"Mức logic cửa"| HAL
-    SETUP_BTN -->|"Active LOW"| HAL
-    ADC_DIV -->|"ADC1_CH6 (GPIO 34)"| HAL
+    SETUP_BTN -->|"Active LOW (GPIO 36)"| HAL
 
     HAL -->|"I2C Master (0x3C)"| OLED
-    HAL -->|"GPIO / PWM"| IND
-    HAL -->|"GPIO 19 (HIGH/LOW)"| MOSFET
+    HAL -->|"GPIO 23"| IND
     HAL -->|"AIN1/AIN2/PWMA/STBY"| HBRIDGE
-    HBRIDGE --> MOTOR
-    MECH -.->|"Tác động cơ khí trực tiếp"| MOTOR`,
+    HBRIDGE --> MOTOR`,
 
       layers: `flowchart TB
-    subgraph L4["Lớp 4: Ứng dụng & Máy trạng thái (sl_core / main — Thành viên 3)"]
-        M_MAIN["app_main() & Vòng lặp sự kiện"]
+    subgraph L4["Lớp 4: Ứng dụng & Máy trạng thái (firmware/main/ — Thành viên 3)"]
+        M_MAIN["app_main() & Vòng lặp 20 ms"]
         M_FSM["lock_fsm\\n(7 Trạng thái: SLEEP, INPUT, VERIFY,\\nUNLOCK, LOCKOUT, SETUP_PROVISION, BLE_SYNC)"]
-        M_TMR["Bộ định thời phần mềm\\n(Input Timeout 10s, Auto-Relock 5s,\\nBLE Adv 30s, RTC Watermark 1h)"]
-        M_RTC_GUARD["Kiểm tra RTC_TAMPER 3 bước\\n(I2C + OSF + Monotonic Watermark)"]
+        M_BRIDGE["app_ble_bridge\\n(Cầu nối 7 callback BLE)"]
+        M_RTC_GUARD["Kiểm tra RTC_TAMPER 3 bước\\n(I2C + OSF + last_valid_utc)"]
     end
 
-    subgraph L3["Lớp 3: Bảo mật, Mật mã & Giao thức BLE (sl_sec — Thành viên 4)"]
+    subgraph L3["Lớp 3: Bảo mật, Mật mã & Giao thức BLE (components/sl_sec/ — Thành viên 4)"]
         M_PIN["sl_offline_pin\\n(Pha 1 B->U->W, Pha 2 Feistel 24h,\\nMaster PIN PBKDF2, Lockout 60s/300s)"]
         M_PROTO["sl_ble_proto\\n(9 Opcode, Nonce 16B <10s, EtM,\\nChunking 2B, sl_audit_log_append)"]
         M_GATT["sl_ble_gatt\\n(NimBLE Server, LE SC + Passkey,\\nENC_MITM, Max Bonds = 1)"]
         M_CRYPTO["sl_crypto\\n(HKDF-SHA256, AES-128-CBC, HMAC-SHA256,\\nPBKDF2 10k, HW TRNG, CT-Equal)"]
     end
 
-    subgraph L2["Lớp 2: Trừu tượng Lưu trữ (sl_storage — Thành viên 3 & 4)"]
-        M_ST_IF["sl_storage_if_t (Vtable Giao diện)"]
+    subgraph L2["Lớp 2: Trừu tượng Lưu trữ (sl_storage — NVS Flash nội bộ)"]
+        M_ST_IF["sl_storage_if_t (Giao diện trừu tượng)"]
         M_NVS["sl_storage_nvs (ESP32 NVS Flash)\\nMaster_Seed | Master PIN | RTC State\\nAnchor Hash | Log 200x20B | W(199) | U(32) | B(32)"]
     end
 
-    subgraph L1["Lớp 1: Lớp Trừu tượng Phần cứng HAL (sl_hal.h — Thành viên 1)"]
-        M_HAL_IO["sl_hal_keypad / sl_hal_enter_deep_sleep\\nsl_hal_door_is_closed / sl_hal_setup_btn_pressed"]
-        M_HAL_I2C["Bus I2C Master dùng chung (driver/i2c_master.h)\\nsl_hal_oled_* (SSD1306) & sl_hal_rtc_* (DS3231)"]
-        M_HAL_ACT["sl_hal_lock_unlock / sl_hal_lock_lock\\nsl_hal_buzzer_beep / sl_hal_led_set / sl_hal_battery_read_mv"]
+    subgraph L1["Lớp 1: Lớp Trừu tượng Phần cứng HAL (components/sl_hal/sl_hal.h — Thành viên 1)"]
+        M_HAL_IO["Bàn phím 3×4 (PVX83288, EXT1)\\nNút Setup (GPIO 36) / Deep-sleep"]
+        M_HAL_I2C["Bus I2C Master dùng chung (Mutex)\\nsl_hal_oled_* (SSD1306) & sl_hal_rtc_* (DS3231)"]
+        M_HAL_ACT["TB6612FNG + Động cơ GA12-N20\\nCòi chip 5V qua C1815 (GPIO 23)"]
     end
 
     M_MAIN --> M_FSM
-    M_FSM <--> M_TMR
+    M_FSM <--> M_BRIDGE
     M_FSM <--> M_RTC_GUARD
     M_FSM --> M_PIN
     M_FSM <--> M_PROTO
@@ -266,18 +228,18 @@
     M_GATT -->|"Passkey Callback"| M_HAL_I2C`,
 
       pinflow: `flowchart LR
-    A["Khách chạm phím\\nTTP229 (GPIO 26)"] -->|"Đánh thức MCU"| B["FSM: INPUT\\nThu thập phím + OLED '*'"]
+    A["Khách chạm phím\\nMa trận 3×4 (PVX83288)"] -->|"Đánh thức MCU"| B["FSM: INPUT\\nThu thập phím + OLED '*'"]
     B -->|"Nhấn '#'"| C["Kiểm tra RTC_TAMPER\\n(DS3231 + Watermark NVS)"]
     C --> D{"Độ dài PIN?"}
     D -->|"6 chữ số"| E["sl_master_pin_verify()\\nPBKDF2 10.000 vòng"]
     D -->|"9 chữ số"| F["sl_pin_verify()\\nPha 1: B -> U -> W\\nPha 2: Feistel 24h (nếu RTC OK)"]
     D -->|"Khác 6 và 9"| G["Từ chối ngay\\nTăng biến đếm lỗi"]
-    E -->|"SL_OK"| H["FSM: UNLOCK\\nMở chốt N20 + Ghi Log 0x03\\n+ Auto-Relock 5s"]
-    F -->|"SL_OK"| I["FSM: UNLOCK\\nMở chốt N20 + Ghi Log 0x02\\n+ Cập nhật W/U + Auto-Relock 5s"]
-    E -->|"Lỗi"| J["Ghi Log 0x04\\nKiểm tra Lockout 60s/300s"]
+    E -->|"SL_OK"| H["FSM: UNLOCK\\nMở chốt GA12-N20 + Ghi Log 0x03"]
+    F -->|"SL_OK"| I["FSM: UNLOCK\\nMở chốt GA12-N20 + Ghi Log 0x02\\n+ Cập nhật W/U"]
+    E -->|"Lỗi"| J["Báo OLED + Còi 2 bíp ngắn\\nGhi Log 0x04 • Kiểm tra Lockout"]
     F -->|"Lỗi / Tamper"| J
     G --> J
-    J -->|"Đạt 5 lần sai"| K["FSM: LOCKOUT\\nCòi báo + Ghi Log 0x05"]`,
+    J -->|"Đạt 5 lần sai"| K["FSM: LOCKOUT\\nKhóa 60s->300s • Còi • Log 0x05"]`,
 
       bleflow: `flowchart LR
     APP["Flutter Owner App"] -->|"1. Kết nối LE SC\\n+ Nhập Passkey OLED"| GATT["sl_ble_gatt (NimBLE)\\nENC_MITM, Max Bonds = 1"]
