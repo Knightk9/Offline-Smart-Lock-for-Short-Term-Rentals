@@ -37,4 +37,11 @@ abstract final class BleConfig {
 
   /// Bonding waits for the owner to type the OLED passkey.
   static const bondTimeout = Duration(seconds: 90);
+
+  /// Pause after bonding has finished and the link is encrypted, before
+  /// `discoverServices` (team report §IV.2.7). Right after encryption the
+  /// Android Bluetooth stack still runs its own background GATT work (bond
+  /// bookkeeping, service cache refresh); starting discovery at once can
+  /// collide with it and fail or hang. 500 ms lets it settle.
+  static const postEncryptionSettleDelay = Duration(milliseconds: 500);
 }

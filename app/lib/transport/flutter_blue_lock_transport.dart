@@ -78,8 +78,8 @@ final class BleTransportException implements Exception {
 /// for `SLOCK-XXXX` advertising the service UUID, then open the link one
 /// step at a time, each waited for with its own timeout:
 ///
-/// connect (no MTU) → bond, link encrypted → discoverServices → notify on
-/// `TX_RESP` → MTU 247 → commands.
+/// connect (no MTU) → bond, link encrypted → settle 500 ms →
+/// discoverServices → notify on `TX_RESP` → MTU 247 → commands.
 ///
 /// No MTU or connection parameter request reaches the lock before the link
 /// is encrypted. Frames are written to `RX_CMD` and read from `TX_RESP`
@@ -91,6 +91,7 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
     BleRadio? radio,
     this.readiness = const BleReadiness(),
     this.timeouts = const BleStepTimeouts(),
+    this.postEncryptionSettle = BleConfig.postEncryptionSettleDelay,
   }) : _lockId = lockId, // ignore: prefer_initializing_formals
        _radio = radio ?? FlutterBlueRadio();
 
@@ -99,6 +100,10 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
   /// Bluetooth on, permission and location, checked before every scan.
   final BleReadiness readiness;
   final BleStepTimeouts timeouts;
+
+  /// Wait between bond (link encrypted) and discoverServices; see
+  /// [BleConfig.postEncryptionSettleDelay].
+  final Duration postEncryptionSettle;
 
   /// Remote id of the paired lock (MAC on Android, UUID on iOS). Null:
   /// found by scanning for a lock in `PROVISIONED_NORMAL`.
@@ -250,6 +255,9 @@ final class FlutterBlueLockTransport implements LockTransport, LockLink {
         (t) => _radio.connect(lockId, timeout: t),
       );
       await _step(BleLinkStep.bond, (t) => _radio.bond(timeout: t));
+      // Let Android's post-encryption background work finish before GATT
+      // discovery (BleConfig.postEncryptionSettleDelay, report §IV.2.7).
+      await Future<void>.delayed(postEncryptionSettle);
       await _step(
         BleLinkStep.discover,
         (t) => _radio.discoverServices(timeout: t),
