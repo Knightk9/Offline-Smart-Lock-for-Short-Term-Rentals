@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-20T00:00:00.000Z" agent="Antigravity" version="24.0.0">
+  <diagram id="Hinh 4.1" name="Hinh 4.1">
+    <mxGraphModel dx="1000" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="432" background="none" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="h41a_t" value="(a) Phần đầu gói tin thống nhất (4 byte) dùng chung cho cả hai chế độ" style="text;html=1;align=left;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="820" height="24" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_r0" value="Byte 0" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="124" width="190" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_f0" value="Phiên bản&#xa;0x01&#xa;(1 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="50" width="190" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_r1" value="Byte 1" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="230" y="124" width="210" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_f1" value="Mã lệnh /&#xa;phản hồi&#xa;(1 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="230" y="50" width="210" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_r2" value="Byte 2" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="440" y="124" width="230" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_f2" value="Cờ điều khiển&#xa;(mã hóa / phản hồi / còn tiếp)&#xa;(1 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="440" y="50" width="230" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_r3" value="Byte 3" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="670" y="124" width="190" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41a_f3" value="Độ dài tải&#xa;dữ liệu&#xa;(1 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="670" y="50" width="190" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41b_t" value="(b) Khung gói tin Chế độ A (chưa mã hóa tầng ứng dụng — chỉ dùng cho khởi tạo và bắt tay)" style="text;html=1;align=left;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="142" width="820" height="24" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41b_r0" value="Byte 0–3" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="234" width="160" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41b_f0" value="Phần đầu&#xa;(4 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="172" width="160" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41b_r1" value="Byte 4 .. N" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="200" y="234" width="660" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41b_f1" value="Tải dữ liệu bản rõ&#xa;(0 byte hoặc 26 / 52 byte tùy lệnh)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="200" y="172" width="660" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_t" value="(c) Khung gói tin Chế độ B (mã hóa rồi mới xác thực — Encrypt-then-MAC)" style="text;html=1;align=left;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="252" width="820" height="24" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_r0" value="Byte 0–3" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="360" width="125" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_f0" value="Phần đầu&#xa;(4 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="40" y="282" width="125" height="74" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_r1" value="Byte 4–19" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="165" y="360" width="195" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_f1" value="Vectơ khởi tạo IV&#xa;ngẫu nhiên&#xa;(16 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="165" y="282" width="195" height="74" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_r2" value="Byte 20 .. 20+L−1" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="360" y="360" width="305" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_f2" value="Bản mã AES-128-CBC&#xa;(đệm PKCS#7, bội số 16 byte)&#xa;(16–128 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="360" y="282" width="305" height="74" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_r3" value="16 byte cuối" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="665" y="360" width="195" height="18" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_f3" value="Thẻ xác thực&#xa;HMAC-SHA256 rút gọn&#xa;(16 byte)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#000000;strokeWidth=1.2;fontFamily=Times New Roman;fontSize=12;fontColor=#000000;fontStyle=0;align=center;verticalAlign=middle;spacing=4;" vertex="1" parent="1">
+          <mxGeometry x="665" y="282" width="195" height="74" as="geometry"/>
+        </mxCell>
+        <mxCell id="h41c_bl" value="" style="edgeStyle=none;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=classic;endFill=1;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;labelBackgroundColor=none;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="382" as="sourcePoint"/><mxPoint x="860" y="382" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="h41c_bn" value="Thẻ HMAC được tính trên: Phần đầu (4B) ‖ Nonce phiên (16B, không truyền lặp) ‖ IV (16B) ‖ Bản mã" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=0;strokeColor=none;fillColor=none;whiteSpace=wrap;fontFamily=Times New Roman;fontSize=11;fontColor=#000000;fontStyle=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="386" width="820" height="20" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
