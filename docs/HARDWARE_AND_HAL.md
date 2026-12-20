@@ -1,8 +1,39 @@
 # CẬP NHẬT PHẦN CỨNG, SƠ ĐỒ NỐI CHÂN & GIAO DIỆN API HAL (`Smart_Lock`)
 
 Bao gồm: Đặc tả phần cứng, sơ đồ nối chân và giao diện lập trình lớp `sl_hal`
+* **Vi điều khiển:** ESP32-WROOM-32 DevKit (cổng **USB Type-C**).
+* **Tối giản mạch:** Loại bỏ hoàn toàn **CP2102 rời** và mạch nguồn **HW-131** (lấy nguồn `3.3V_LOGIC` trực tiếp từ chân `3V3` của bo ESP32).
+* **Cập nhật ngoại vi:** Thay TTP229 bằng **Keypad ma trận 3×4 (12 phím)**; **bỏ 2 LED Xanh/Đỏ** ; **giữ lại còi chip 5V** làm âm báo phản hồi.
 
+* **Ngân sách GPIO:** Sử dụng **18 / 19 chân GPIO an toàn** 
 
+---
+
+## 2. Bảng phân bổ 19 chân GPIO an toàn (ESP32-WROOM-32)
+
+| Nhóm chức năng | Chân ESP32 | Nối tới linh kiện / Module | Miền nguồn / Pull | Ghi chú kỹ thuật |
+| :--- | :--- | :--- | :--- | :--- |
+| **Bus I2C** | `GPIO 21` | `SDA` OLED (`0x3C`) + `SDA` DS3231 (`0x68`) | `3.3V_LOGIC` (`4.7kΩ`) | Dùng chung `driver/i2c_master.h` |
+| **Bus I2C** | `GPIO 22` | `SCL` OLED (`0x3C`) + `SCL` DS3231 (`0x68`) | `3.3V_LOGIC` (`4.7kΩ`) | Kiểm tra trở kéo sẵn trên `ZS-042` |
+| **Đo mức pin** | `GPIO 34` | Điểm giữa cầu phân áp `R1/R2` + tụ `100nF` | Trước `D1` (`BAT+`) | `ADC1_CH6` (không xung đột BLE) |
+| **Cảm biến cửa** | `GPIO 35` | Reed Switch / Jumper giả lập cửa | `3.3V_LOGIC` (`10kΩ`) | `Input-only`, cần trở kéo ngoài |
+| **Nút cứng** | `GPIO 36 (VP)` | Nút nhấn `Setup` (active LOW) | `3.3V_LOGIC` (`10kΩ`) | `Input-only`, cần trở kéo ngoài |
+| **Keypad (Hàng)** | `GPIO 4` | `R1` (`1 2 3`) | Digital / `RTC_GPIO` | Quét Active-HIGH; High-Z khi nghỉ |
+| **Keypad (Hàng)** | `GPIO 16` | `R2` (`4 5 6`) | Digital (**non-RTC**) | Dùng `gpio_hold_en()` khi Deep-sleep |
+| **Keypad (Hàng)** | `GPIO 17` | `R3` (`7 8 9`) | Digital (**non-RTC**) | Dùng `gpio_hold_en()` khi Deep-sleep |
+| **Keypad (Hàng)** | `GPIO 25` | `R4` (`* 0 #`) | Digital / `RTC_GPIO` | Quét Active-HIGH; High-Z khi nghỉ |
+| **Keypad (Cột)** | `GPIO 26` | `C1` (`1 4 7 *`) | Pull-down nội (`RTC`) | Ngõ vào đánh thức `EXT1_ANY_HIGH` |
+| **Keypad (Cột)** | `GPIO 32` | `C2` (`2 5 8 0`) | Pull-down nội (`RTC`) | Ngõ vào đánh thức `EXT1_ANY_HIGH` |
+| **Keypad (Cột)** | `GPIO 33` | `C3` (`3 6 9 #`) | Pull-down nội (`RTC`) | Ngõ vào đánh thức `EXT1_ANY_HIGH` |
+| **Cắt nguồn chốt** | `GPIO 19` | Trở `4.7kΩ` → chân `B` (`C1815 #1`) | Kích `IRF9540N` | Kéo `G` lên `VSYS` qua `10kΩ` |
+| **Cầu H chốt** | `GPIO 13` | `AIN1` (`TB6612FNG`) | `3.3V_LOGIC` | Điều khiển chiều mở chốt |
+| **Cầu H chốt** | `GPIO 14` | `AIN2` (`TB6612FNG`) | `3.3V_LOGIC` | Điều khiển chiều đóng chốt |
+| **Cầu H chốt** | `GPIO 18` | `PWMA` (`TB6612FNG`) | `3.3V_LOGIC` | Tốc độ / bật kênh A |
+| **Cầu H chốt** | `GPIO 27` | `STBY` (`TB6612FNG`) | `3.3V_LOGIC` | Kéo `HIGH` khi chạy động cơ |
+| **Báo hiệu** | `GPIO 23` | Trở `4.7kΩ` → chân `B` (`C1815 #2`) | Còi `(+)` nối `VSYS` | Đã bỏ 2 LED; dùng nhịp bíp báo trạng thái |
+| **Dự phòng** | `GPIO 39 (VN)` | **Để trống** | `Input-only` | Dành sẵn cho công tắc hành trình chốt |
+
+---
 ## 1. Bảng So Sánh Nhanh 3 Phiên Bản Phần Cứng (ESP32-WROOM-32)
 
 *(Tránh hoàn toàn Flash `GPIO 6–11`, UART0 `GPIO 1, 3`, Strapping `GPIO 0, 2, 5, 12, 15` và `ADC2`)*
