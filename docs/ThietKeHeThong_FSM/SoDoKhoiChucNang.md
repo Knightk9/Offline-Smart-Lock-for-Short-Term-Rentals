@@ -8,91 +8,27 @@
   * `docs/PhanCung_ThuVienDriver/DacTaPhanCung_SoDoChan.md`
   * `docs/PhanCung_ThuVienDriver/ThuVienDriver_GiaoTiepAPIHAL.md`
   * `firmware/components/sl_sec/include/` (`sl_types.h`, `sl_crypto.h`, `sl_offline_pin.h`, `sl_ble_proto.h`, `sl_ble_gatt.h`, `sl_storage.h`)
-  * `rule.md` (MISRA-C:2004 Subset) & `docs/misra_deviations.md`
+  * `rule.md` (MISRA-C:2012) & `docs/misra_deviations.md`
 
 ---
 
-> **Ghi chú đồng bộ phần cứng thực tế:** Thiết kế dưới đây bám sát cấu hình phần cứng đã chốt tại `DacTaPhanCung_SoDoChan.md` và `ThuVienDriver_GiaoTiepAPIHAL.md` (bàn phím cảm ứng 16 phím **TTP229**, cơ cấu chốt **Động cơ GA12-N20 6V + Cầu H TB6612FNG + MOSFET cắt nguồn IRF9540N/C1815**, cảm biến cửa **Reed Switch MC-38**, nguồn cách ly **6V / 3.3V**), đồng thời ánh xạ PlatformIO IDEtrực tiếp tới bộ API firmware `sl_sec` đã triển khai.
+> **Ghi chú đồng bộ phần cứng thực tế:** Thiết kế dưới đây bám sát cấu hình phần cứng đã chốt tại `DacTaPhanCung_SoDoChan.md` và `ThuVienDriver_GiaoTiepAPIHAL.md` (bàn phím cảm ứng 16 phím **TTP229**, cơ cấu chốt **Động cơ GA12-N20 6V + Cầu H TB6612FNG + MOSFET cắt nguồn IRF9540N/C1815**, cảm biến cửa **Reed Switch MC-38**, nguồn cách ly **6V / 3.3V**), đồng thời ánh xạ trực tiếp tới bộ API firmware `sl_sec` đã triển khai trên `ESP-IDF v5.x`.
 
 ---
 
 ## 1. Sơ Đồ Khối Chức Năng Tổng Thể Hệ Thống
 
-Sơ đồ dưới đây biểu diễn toàn bộ các khối chức năng từ ứng dụng di động chủ nhà (Flutter Owner App), kênh truyền BLE hai lớp bảo mật, vi điều khiển trung tâm ESP32-WROOM-32, cho đến các khối ngoại vi, cơ cấu chấp hành và hệ thống nguồn cách ly.
+Để tránh rối mắt khi trình bày, kiến trúc hệ thống được mô tả theo hướng **từ tổng quan đến chi tiết (Top-Down)**: bắt đầu từ **Mức 0** gồm 6 khối chức năng lớn, sau đó mở rộng sang **Mức 1** với đầy đủ chân GPIO, mạch nguồn và ranh giới tin cậy phần cứng.
 
-```mermaid
-flowchart TB
-    subgraph EXT["Môi trường bên ngoài (Ngoài vùng tin cậy)"]
-        USER["Khách / Chủ nhà\n(Nhập PIN 6 số hoặc 9 số + #)"]
-        APP["Flutter Owner App\n(BLE Client + Feistel Generator\n+ Hash-Chain Verifier)"]
-        USB["Cổng nguồn khẩn cấp\nUSB-C 5V (Diode 1N5819)"]
-        MECH["Chìa cơ dự phòng\n(Mở cơ khí khẩn cấp)"]
-    end
+### 1.1. Sơ đồ khối tổng quan (Mức 0 — Tóm tắt 6 khối lớn)
 
-    subgraph PWR["Khối Nguồn Cách Ly 2 Nhánh"]
-        BAT["Bộ nguồn Pin 6V\n(4x Pin 1.5V + Tụ >= 1000 uF)"]
-        LDO["Ổn áp tuyến tính 3.3V\n(AMS1117-3.3 / HT7333)"]
-        MOSFET["Mạch cắt nguồn High-Side\n(C1815 + P-MOSFET IRF9540N)"]
-        ADC_DIV["Cầu phân áp 10k / 10k\n+ Tụ lọc 100 nF"]
-    end
+![Sơ đồ khối chức năng tổng quan hệ thống Smart_Lock (Mức 0)](images/01_so_do_khoi_tong_quan.png)
 
-    subgraph TB["RANH GIỚI TIN CẬY PHẦN CỨNG (Mặt trong cửa — Trust Boundary)"]
-        subgraph MCU["ESP32-WROOM-32 (ESP-IDF v5.x + NimBLE + mbedTLS)"]
-            FSM["Lớp 4: Core FSM & Điều phối\n(7 Trạng thái, Auto-Relock 5s,\nGiám sát RTC_TAMPER)"]
-            SEC["Lớp 3: Bảo mật & Giao thức (sl_sec)\n(sl_crypto, sl_offline_pin,\nsl_ble_proto, sl_ble_gatt)"]
-            STOR["Lớp 2: Lưu trữ Bền vững (sl_storage)\n(NVS Flash: Seed, PBKDF2, W/U/B,\nAudit Log 200x20B, RTC State)"]
-            HAL["Lớp 1: Trừu tượng Phần cứng (sl_hal)\n(I2C Master, TTP229, Motor PWM,\nReed, Setup Btn, ADC1, OLED/Buzzer)"]
-        end
+### 1.2. Sơ đồ khối chi tiết toàn hệ thống (Mức 1 — Kèm GPIO & Ranh giới tin cậy)
 
-        subgraph SENS["Khối Nhập liệu, Cảm biến & Thời gian thực"]
-            KEYPAD["Bàn phím cảm ứng TTP229\n(16 phím — GPIO 25/26, Wakeup)"]
-            RTC["Đồng hồ thực DS3231\n(I2C GPIO 21/22 + Pin CR2032\n+ Cờ OSF chống tamper)"]
-            REED["Cảm biến cửa Reed MC-38\n(GPIO 35 — Debounce 50 ms)"]
-            SETUP_BTN["Nút cứng Setup mặt trong\n(GPIO 36/VP — Giữ 3s)"]
-        end
+Sơ đồ dưới đây mở rộng chi tiết từng khối ở Mức 0: từ ứng dụng di động chủ nhà (Flutter Owner App), kênh truyền BLE hai lớp bảo mật, 4 lớp phần mềm trong ESP32-WROOM-32, cho đến từng linh kiện ngoại vi, chân GPIO và mạch nguồn cách ly.
 
-        subgraph ACT["Khối Hiển thị, Cảnh báo & Chấp hành"]
-            OLED["Màn hình OLED SSD1306\n(128x64 — Chung Bus I2C 21/22)"]
-            IND["Còi chip 5V (C1815 — GPIO 23)\nLED Xanh (GPIO 16) / Đỏ (GPIO 17)"]
-            HBRIDGE["Cầu H TB6612FNG\n(GPIO 13, 14, 18, 27)"]
-            MOTOR["Động cơ chốt GA12-N20 6V\n(Đóng / Mở chốt cửa)"]
-        end
-    end
-
-    %% Kết nối nguồn
-    USB --> BAT
-    BAT --> LDO
-    BAT --> MOSFET
-    BAT --> ADC_DIV
-    LDO --> MCU
-    LDO --> RTC
-    LDO --> OLED
-    MOSFET --> HBRIDGE
-
-    %% Kết nối tương tác người dùng & BLE
-    USER -->|"Chạm phím"| KEYPAD
-    APP <-->|"BLE 4.2 LE SC + Passkey\n+ EtM (AES-CBC + HMAC)"| SEC
-
-    %% Kết nối bên trong ESP32
-    FSM <--> SEC
-    FSM <--> STOR
-    FSM <--> HAL
-    SEC <--> STOR
-
-    %% Kết nối HAL với ngoại vi
-    KEYPAD -->|"SCL/SDO + EXT0/EXT1"| HAL
-    RTC <-->|"I2C Master (0x68)"| HAL
-    REED -->|"Mức logic cửa"| HAL
-    SETUP_BTN -->|"Active LOW"| HAL
-    ADC_DIV -->|"ADC1_CH6 (GPIO 34)"| HAL
-
-    HAL -->|"I2C Master (0x3C)"| OLED
-    HAL -->|"GPIO / PWM"| IND
-    HAL -->|"GPIO 19 (HIGH/LOW)"| MOSFET
-    HAL -->|"AIN1/AIN2/PWMA/STBY"| HBRIDGE
-    HBRIDGE --> MOTOR
-    MECH -.->|"Tác động cơ khí trực tiếp"| MOTOR
-```
+![Sơ đồ khối chi tiết toàn hệ thống & Ranh giới tin cậy phần cứng (Mức 1)](images/02_so_do_khoi_chi_tiet.png)
 
 ---
 
@@ -100,56 +36,7 @@ flowchart TB
 
 Firmware trên ESP32-WROOM-32 được phân tách nghiêm ngặt thành **4 lớp độc lập** nhằm cô lập dữ liệu mật mã (`Master_Seed`, `K_ENC`, `K_MAC`, `K_PIN`), tuân thủ MISRA-C (không cấp phát động, không vòng phụ thuộc chéo) và cho phép kiểm thử đơn vị lớp bảo mật trên máy chủ (`PLATFORM=HOST`).
 
-```mermaid
-flowchart TB
-    subgraph L4["Lớp 4: Ứng dụng & Máy trạng thái (sl_core / main — Thành viên 3)"]
-        M_MAIN["app_main() & Vòng lặp sự kiện"]
-        M_FSM["lock_fsm\n(7 Trạng thái: SLEEP, INPUT, VERIFY,\nUNLOCK, LOCKOUT, SETUP_PROVISION, BLE_SYNC)"]
-        M_TMR["Bộ định thời phần mềm\n(Input Timeout 10s, Auto-Relock 5s,\nBLE Adv 30s, RTC Watermark 1h)"]
-        M_RTC_GUARD["Kiểm tra RTC_TAMPER 3 bước\n(I2C + OSF + Monotonic Watermark)"]
-    end
-
-    subgraph L3["Lớp 3: Bảo mật, Mật mã & Giao thức BLE (sl_sec — Thành viên 4)"]
-        M_PIN["sl_offline_pin\n(Pha 1 B->U->W, Pha 2 Feistel 24h,\nMaster PIN PBKDF2, Lockout 60s/300s)"]
-        M_PROTO["sl_ble_proto\n(9 Opcode, Nonce 16B <10s, EtM,\nChunking 2B, sl_audit_log_append)"]
-        M_GATT["sl_ble_gatt\n(NimBLE Server, LE SC + Passkey,\nENC_MITM, Max Bonds = 1)"]
-        M_CRYPTO["sl_crypto\n(HKDF-SHA256, AES-128-CBC, HMAC-SHA256,\nPBKDF2 10k, HW TRNG, CT-Equal)"]
-    end
-
-    subgraph L2["Lớp 2: Trừu tượng Lưu trữ (sl_storage — Thành viên 3 & 4)"]
-        M_ST_IF["sl_storage_if_t (Vtable Giao diện)"]
-        M_NVS["sl_storage_nvs (ESP32 NVS Flash)\nMaster_Seed | Master PIN | RTC State\nAnchor Hash | Log 200x20B | W(199) | U(32) | B(32)"]
-    end
-
-    subgraph L1["Lớp 1: Lớp Trừu tượng Phần cứng HAL (sl_hal.h — Thành viên 1)"]
-        M_HAL_IO["sl_hal_keypad / sl_hal_enter_deep_sleep\nsl_hal_door_is_closed / sl_hal_setup_btn_pressed"]
-        M_HAL_I2C["Bus I2C Master dùng chung (driver/i2c_master.h)\nsl_hal_oled_* (SSD1306) & sl_hal_rtc_* (DS3231)"]
-        M_HAL_ACT["sl_hal_lock_unlock / sl_hal_lock_lock\nsl_hal_buzzer_beep / sl_hal_led_set / sl_hal_battery_read_mv"]
-    end
-
-    M_MAIN --> M_FSM
-    M_FSM <--> M_TMR
-    M_FSM <--> M_RTC_GUARD
-
-    M_FSM --> M_PIN
-    M_FSM <--> M_PROTO
-    M_FSM <--> M_GATT
-    M_GATT <--> M_PROTO
-    M_PIN --> M_CRYPTO
-    M_PROTO --> M_CRYPTO
-
-    M_PIN --> M_ST_IF
-    M_PROTO --> M_ST_IF
-    M_RTC_GUARD --> M_ST_IF
-    M_FSM --> M_ST_IF
-    M_ST_IF --> M_NVS
-
-    M_FSM --> M_HAL_IO
-    M_FSM --> M_HAL_I2C
-    M_FSM --> M_HAL_ACT
-    M_RTC_GUARD --> M_HAL_I2C
-    M_GATT -->|"Passkey Callback"| M_HAL_I2C
-```
+![Kiến trúc phần mềm 4 lớp trong Firmware ESP32-WROOM-32](images/03_kien_truc_firmware_4_lop.png)
 
 ---
 
@@ -197,38 +84,11 @@ flowchart TB
 
 ### 4.1 Luồng Mở Khóa Ngoại Tuyến Bằng Bàn Phím (Offline PIN Flow)
 
-```mermaid
-flowchart LR
-    A["Khách chạm phím\nTTP229 (GPIO 26)"] -->|"Đánh thức MCU"| B["FSM: INPUT\nThu thập phím + OLED '*'"]
-    B -->|"Nhấn '#'"| C["Kiểm tra RTC_TAMPER\n(DS3231 + Watermark NVS)"]
-    C --> D{"Độ dài PIN?"}
-    D -->|"6 chữ số"| E["sl_master_pin_verify()\nPBKDF2 10.000 vòng"]
-    D -->|"9 chữ số"| F["sl_pin_verify()\nPha 1: B -> U -> W\nPha 2: Feistel 24h (nếu RTC OK)"]
-    D -->|"Khác 6 và 9"| G["Từ chối ngay\nTăng biến đếm lỗi"]
-    E -->|"SL_OK"| H["FSM: UNLOCK\nMở chốt N20 + Ghi Log 0x03\n+ Auto-Relock 5s"]
-    F -->|"SL_OK"| I["FSM: UNLOCK\nMở chốt N20 + Ghi Log 0x02\n+ Cập nhật W/U + Auto-Relock 5s"]
-    E -->|"Lỗi"| J["Ghi Log 0x04\nKiểm tra Lockout 60s/300s"]
-    F -->|"Lỗi / Tamper"| J
-    G --> J
-    J -->|"Đạt 5 lần sai"| K["FSM: LOCKOUT\nCòi báo + Ghi Log 0x05"]
-```
+![Luồng mở khóa ngoại tuyến bằng bàn phím (Offline PIN Flow)](images/04_luong_mo_khoa_offline_pin.png)
 
 ### 4.2 Luồng Quản Trị & Đồng Bộ Chủ Nhà Qua BLE (Owner BLE Flow)
 
-```mermaid
-flowchart LR
-    APP["Flutter Owner App"] -->|"1. Kết nối LE SC\n+ Nhập Passkey OLED"| GATT["sl_ble_gatt (NimBLE)\nENC_MITM, Max Bonds = 1"]
-    GATT -->|"2. CMD_HELLO (0x10)"| PROTO["sl_ble_proto"]
-    PROTO -->|"3. RESP_NONCE (0x90)\nNonce 16B + State + RTC + Anchor"| APP
-    APP -->|"4. Lệnh Mode B\nHeader || IV || CT || HMAC"| PROTO
-    PROTO -->|"5. Verify Nonce + HMAC\n(Constant-time) -> Decrypt"| CB{"Dispatch Opcode"}
-    CB -->|"0x20 UNLOCK"| U["on_unlock() -> FSM: UNLOCK\n+ Log 0x01 + Reset Lockout"]
-    CB -->|"0x21 SYNC_TIME"| T["on_sync_time() -> DS3231\nXóa OSF + rtc_trusted = true"]
-    CB -->|"0x22 GET_LOGS"| L["on_get_logs() -> 6 bản ghi/trang\n(164B < 182B MTU)"]
-    CB -->|"0x23 CHANGE_PIN"| P["on_change_master_pin()\nPBKDF2 -> NVS"]
-    CB -->|"0x24 BLACKLIST"| B["on_blacklist_pin()\nThêm vào B + Log 0x07"]
-    CB -->|"0x30 UNPAIR"| X["Gửi RESP_OK -> Trễ 150-200ms\n-> Wipe NVS + Xóa Bond"]
-```
+![Luồng quản trị và đồng bộ chủ nhà qua BLE 2 lớp (Owner BLE Flow)](images/05_luong_quan_tri_ble.png)
 
 ---
 
