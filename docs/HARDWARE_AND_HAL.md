@@ -1,14 +1,7 @@
-# PHẦN CỨNG, SƠ ĐỒ NỐI CHÂN & GIAO DIỆN API HAL (`Smart_Lock`)
+# CẬP NHẬT PHẦN CỨNG, SƠ ĐỒ NỐI CHÂN & GIAO DIỆN API HAL (`Smart_Lock`)
 
-Tài liệu hợp nhất duy nhất cho toàn bộ đặc tả phần cứng, sơ đồ nối chân GPIO và giao diện lập trình lớp `sl_hal` (gộp từ `Sodocha.md`, `SoDoKetNoiChan_18_12.md` và `ThuVienDriver_GiaoTiepAPIHAL.md`).
+Bao gồm: Đặc tả phần cứng, sơ đồ nối chân và giao diện lập trình lớp `sl_hal`
 
-> [!IMPORTANT]
-> Repo hiện ghi nhận **3 phiên bản phần cứng** đang cần đồng bộ lại khi chốt `SPEC` mới:
-> 1. **Bản A — Đang chạy trong mã nguồn `firmware/components/sl_hal/`** *(TTP229 + IRF9540N + TB6612/N20 + LED Xanh/Đỏ + Reed + ADC)* — tương ứng `Sodocha.md` cũ.
-> 2. **Bản B — Sơ đồ đấu nối ngày 18/12** *(Keypad ma trận 3×4, bỏ 2 LED, giữ IRF9540N + Reed + ADC + 6V)* — tương ứng `SoDoKetNoiChan_18_12.md`.
-> 3. **Bản C — Cấu hình tinh gọn trong Báo cáo cuối kỳ v4 & `SoDoKhoiChucNang.md`** *(Keypad 4×4 đấu 3×4, TB6612/N20, Còi 5V, Nút Setup, cấp nguồn USB-C/3.3V trực tiếp; lược bỏ pin 6V, ADC, IRF9540N, 2 LED, Reed Switch, chìa cơ)*.
-
----
 
 ## 1. Bảng So Sánh Nhanh 3 Phiên Bản Phần Cứng (ESP32-WROOM-32)
 
